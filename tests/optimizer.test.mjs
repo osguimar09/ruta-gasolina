@@ -52,37 +52,56 @@ test('selectCorridorCandidates descarta estaciones lejanas y conserva tanto las 
   assert.ok(ids.includes('cheap-near'));
 });
 
-test('prioriza la más barata dentro del tiempo máximo y marca con alerta la que supera el límite', () => {
-  const baseRoute = { distanceKm: 100, durationMin: 60, isLiveTraffic: false };
+test('ahorrar 5 € reales por +8 min extra gana #1 incluso si pasa unos minutos del límite', () => {
+  const baseRoute = { distanceKm: 35, durationMin: 30, isLiveTraffic: true, trafficDelayMin: 2 };
 
-  // De paso: 1.43 €/L, +0.5 km, +1 min desvío + 5 min surtidor = ~6 min (dentro del límite de 15 min)
-  const onRouteStation = { id: 'paso', brand: 'REPSOL DE PASO', price: 1.43 };
-  const onRouteVia = { distanceKm: 100.5, durationMin: 61, isLiveTraffic: false };
+  // De paso cara: 1.50 €/L × 45 L = 67.50 €, +2 min desvío + 5 min surtidor = 7 min
+  const expensiveOnRoute = { id: 'cara', brand: 'REPSOL V-31', price: 1.50 };
+  const expensiveVia = { distanceKm: 35.5, durationMin: 32, isLiveTraffic: true, trafficDelayMin: 2 };
 
-  // Más barata pero con atasco fuerte: 1.38 €/L, +8 km, +12 min desvío + atasco + 5 min surtidor > 15 min
-  const cheapSlowStation = { id: 'barata', brand: 'LOWCOST LEJANA', price: 1.38 };
-  const cheapSlowVia = { distanceKm: 108.0, durationMin: 72, isLiveTraffic: false };
+  // Barata: 1.38 €/L × 45 L + ~0.35 € desvío ≈ 62.45 € (~5 € menos!), +10 min desvío + 5 min = 15 min (+8 min vs cara)
+  const cheapWorthIt = { id: 'barata', brand: 'PLENOIL', price: 1.38 };
+  const cheapVia = { distanceKm: 39.5, durationMin: 40, isLiveTraffic: true, trafficDelayMin: 4 };
+
+  const params = {
+    liters: 45,
+    consumptionL100: 6.5,
+    maxTimeMin: 12, // incluso con límite estricto de 12 min, 15 min por ahorrar ~5 € debe ganar #1
+  };
+
+  const evalCara = evaluateStation(expensiveOnRoute, baseRoute, expensiveVia, params);
+  const evalBarata = evaluateStation(cheapWorthIt, baseRoute, cheapVia, params);
+
+  const { ranked } = rankEvaluatedStations([evalCara, evalBarata]);
+
+  assert.equal(ranked[0].id, 'barata');
+  assert.equal(ranked[0].highValueFlex, true);
+  assert.ok(ranked[0].savingsVsFastestEur > 4.5);
+});
+
+test('ahorrar muy poco (0,40 €) por un desvío largo fuera de límite NO gana a la de paso', () => {
+  const baseRoute = { distanceKm: 35, durationMin: 30, isLiveTraffic: true, trafficDelayMin: 0 };
+
+  const onRouteStation = { id: 'paso', brand: 'DE PASO', price: 1.42 };
+  const onRouteVia = { distanceKm: 35.4, durationMin: 31, isLiveTraffic: true, trafficDelayMin: 0 };
+
+  const slightlyCheaperSlow = { id: 'lenta', brand: 'LENTA LEJANA', price: 1.40 };
+  const slowVia = { distanceKm: 41.0, durationMin: 47, isLiveTraffic: true, trafficDelayMin: 6 };
 
   const params = {
     liters: 40,
     consumptionL100: 7.0,
     maxTimeMin: 15,
-    trafficMode: 'atasco',
-    now: new Date('2026-12-17T18:30:00'),
   };
 
   const evalPaso = evaluateStation(onRouteStation, baseRoute, onRouteVia, params);
-  const evalBarata = evaluateStation(cheapSlowStation, baseRoute, cheapSlowVia, params);
+  const evalLenta = evaluateStation(slightlyCheaperSlow, baseRoute, slowVia, params);
 
-  assert.equal(evalPaso.exceedsMaxTime, false);
-  assert.equal(evalBarata.exceedsMaxTime, true);
-
-  const { ranked, summary } = rankEvaluatedStations([evalBarata, evalPaso]);
+  const { ranked } = rankEvaluatedStations([evalLenta, evalPaso]);
 
   assert.equal(ranked[0].id, 'paso');
-  assert.equal(ranked[1].id, 'barata');
+  assert.equal(ranked[1].id, 'lenta');
   assert.equal(ranked[1].exceedsMaxTime, true);
-  assert.ok(summary.reason.includes('LOWCOST LEJANA'));
 });
 
 test('modo TomTom en vivo calcula tiempo total (desvío real con tráfico + 5 min parada) sin doble conteo', () => {

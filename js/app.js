@@ -47,7 +47,7 @@ const state = {
   fuelType: 'g95',
   liters: 45,
   consumptionL100: 6.5,
-  maxTimeMin: 15,
+  maxTimeMin: 20,
   trafficMode: 'auto',
   maxDetourKm: 8,
   tomtomKey: '',
@@ -695,11 +695,19 @@ function renderResults() {
         : '';
 
       let alertHtml = '';
-      if (st.exceedsMaxTime) {
+      if (st.highValueFlex) {
+        alertHtml = `
+          <div class="time-alert-box" style="background:var(--brand-tint);border-color:var(--brand-tint-line);color:var(--green-ink)">
+            💰 Pasa ${st.overLimitMin} min de tu límite, pero ahorras ${formatEur(
+          st.savingsVsFastestEur
+        )} reales (+${st.extraMinVsFastest} min vs la más rápida).
+          </div>
+        `;
+      } else if (st.exceedsMaxTime) {
         const extraOverWinner = Math.max(1, st.extraMinVsWinner);
         const cheaperNote =
           st.diffFromWinnerEur < -0.05
-            ? ` para ahorrar ${formatEur(Math.abs(st.diffFromWinnerEur))} reales`
+            ? ` para ahorrar solo ${formatEur(Math.abs(st.diffFromWinnerEur))} reales`
             : '';
         alertHtml = `
           <div class="time-alert-box">

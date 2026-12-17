@@ -148,7 +148,7 @@ export function evaluateStation(station, baseRoute, viaRoute, params) {
   const {
     liters = 45,
     consumptionL100 = 6.5,
-    maxTimeMin = 15,
+    maxTimeMin = 20,
     refuelStopMin = DEFAULT_REFUEL_STOP_MIN,
     trafficMode = 'auto',
     now = new Date(),
@@ -229,27 +229,24 @@ export function evaluateStation(station, baseRoute, viaRoute, params) {
   };
 }
 
+// Umbral práctico: 0,15 €/min (1,50 € por cada 10 min extra).
+// - Ahorrar 5 € por +8 min (0,625 €/min) => compensa muchísimo, gana #1.
+// - Ahorrar 0,50 € por +10 min (0,05 €/min) => no compensa, gana la de paso.
+const MIN_SAVINGS_EUR_PER_MIN = 0.15;
+// Tolerancia flexible por encima del límite si el ahorro es muy fuerte (>= 0,30 €/min)
+const FLEX_OVER_LIMIT_MIN = 8;
+
 /**
- * Ordena las estaciones evaluadas:
- * 1) Primero las que entran dentro de tu límite máximo de tiempo, de menor a mayor coste real en €.
- * 2) Después las que superan tu límite de tiempo (con alerta visible), también por coste real en €.
- *
- * Genera comparaciones humanas claras: ahorro real en € y minutos extra respecto a la más de paso.
+ * Ordena las estaciones combinando ahorro monetario REAL y tiempo invertido:
+ * - Premia ahorros claros en euros (ej. 5 € por +8 min siempre gana).
+ * - Evita recomendar desvíos largos para ahorrar céntimos.
+ * - Si supera el límite máximo por mucho tiempo (o con poco ahorro), la relega con alerta clara.
  */
 export function rankEvaluatedStations(evaluated) {
   if (!evaluated || evaluated.length === 0) {
     return { ranked: [], summary: null };
   }
 
-  const withinLimit = evaluated
-    .filter((s) => !s.exceedsMaxTime)
-    .sort((a, b) => a.totalMoneyCostEur - b.totalMoneyCostEur);
-  const overLimit = evaluated
-    .filter((s) => s.exceedsMaxTime)
-    .sort((a, b) => a.totalMoneyCostEur - b.totalMoneyCostEur);
-
-  const ordered = [...withinLimit, ...overLimit];
-  const winner = ordered[0];
   const fastest = [...evaluated].sort((a, b) => a.totalStopTimeMin - b.totalStopTimeMin)[0];
   const cheapestOverall = [...evaluated].sort(
     (a, b) => a.totalMoneyCostEur - b.totalMoneyCostEur
@@ -257,39 +254,75 @@ export function rankEvaluatedStations(evaluated) {
   const avgMoneyCost =
     evaluated.reduce((acc, s) => acc + s.totalMoneyCostEur, 0) / evaluated.length;
 
+  const scored = evaluated.map((st) => {
+    const extraMinVsFastest = Math.max(0, st.totalStopTimeMin - fastest.totalStopTimeMin);
+    const savingsVsFastestEur = fastest.totalMoneyCostEur - st.totalMoneyCostEur;
+    const overLimitMin = Math.max(0, Math.round(st.totalStopTimeMin) - st.maxTimeMin);
+
+    // ¿Compensa incluso pasándose unos minutos del límite porque el ahorro es muy alto?
+    const highValueFlex =
+      overLimitMin > 0 &&
+      overLimitMin <= FLEX_OVER_LIMIT_MIN &&
+      extraMinVsFastest > 0 &&
+      savingsVsFastestEur / extraMinVsFastest >= 0.3;
+
+    const hardRejected = overLimitMin > 0 && !highValueFlex;
+
+    // Puntuación interna solo para ordenar: coste real en € + pequeño coste de fricción por desvío (0,15 €/min)
+    // Si supera el límite sin ahorro excepcional, recibe penalización para quedar debajo con alerta.
+    const sortScore =
+      st.totalMoneyCostEur +
+      extraMinVsFastest * MIN_SAVINGS_EUR_PER_MIN +
+      (hardRejected ? 1000 + overLimitMin * 0.5 : 0);
+
+    return {
+      ...st,
+      overLimitMin,
+      highValueFlex,
+      hardRejected,
+      savingsVsFastestEur,
+      extraMinVsFastest: Math.round(extraMinVsFastest),
+      sortScore,
+    };
+  });
+
+  const ordered = [...scored].sort((a, b) => a.sortScore - b.sortScore);
+  const winner = ordered[0];
   const savingsVsAvgEur = Math.max(0, avgMoneyCost - winner.totalMoneyCostEur);
+  const withinLimitCount = ordered.filter((s) => !s.exceedsMaxTime).length;
+  const overLimitCount = ordered.length - withinLimitCount;
 
   let reason = '';
   const winnerName = winner.municipality
     ? `${winner.brand} (${winner.municipality})`
     : winner.brand;
 
-  if (withinLimit.length === 0) {
-    reason = `Todas las estaciones encontradas superan tu límite de ${winner.maxTimeMin} min. La más rentable es ${winnerName} (${Math.round(
+  if (winner.id !== fastest.id && winner.savingsVsFastestEur >= 0.5) {
+    reason = `Te ahorra ${winner.savingsVsFastestEur.toFixed(
+      2
+    )} € reales frente a la más directa por solo +${winner.extraMinVsFastest} min más (~${Math.round(
       winner.totalStopTimeMin
     )} min totales).`;
-  } else if (cheapestOverall.id !== winner.id && cheapestOverall.exceedsMaxTime) {
+  } else if (cheapestOverall.id !== winner.id && cheapestOverall.hardRejected) {
     const saveDiff = winner.totalMoneyCostEur - cheapestOverall.totalMoneyCostEur;
     const extraMin = Math.round(cheapestOverall.totalStopTimeMin - winner.totalStopTimeMin);
     const cheapName =
       cheapestOverall.brand === winner.brand && cheapestOverall.municipality
         ? `${cheapestOverall.brand} (${cheapestOverall.municipality})`
         : cheapestOverall.brand;
-    reason = `Mejor equilibrio dentro de tus ${winner.maxTimeMin} min (${Math.round(
+    reason = `Mejor equilibrio (${Math.round(
       winner.totalStopTimeMin
-    )} min totales). ${cheapName} te ahorraría ${saveDiff.toFixed(
+    )} min totales). ${cheapName} ahorraría ${saveDiff.toFixed(
       2
     )} € más, pero te cuesta +${extraMin} min extra.`;
-  } else if (fastest.id !== winner.id) {
-    const saveVsFastest = fastest.totalMoneyCostEur - winner.totalMoneyCostEur;
-    const extraMinVsFastest = Math.round(winner.totalStopTimeMin - fastest.totalStopTimeMin);
-    reason = `La más barata en coste real dentro de tu límite: ahorras ${saveVsFastest.toFixed(
-      2
-    )} € reales respecto a la más directa por solo +${extraMinVsFastest} min más.`;
+  } else if (withinLimitCount === 0) {
+    reason = `Todas las opciones superan tus ${winner.maxTimeMin} min. La más rentable es ${winnerName} (${Math.round(
+      winner.totalStopTimeMin
+    )} min totales).`;
   } else {
-    reason = `Es a la vez la más rentable en euros reales y la más rápida de paso (+${winner.extraDistanceKm.toFixed(
+    reason = `Es a la vez muy rápida de paso (+${winner.extraDistanceKm.toFixed(
       1
-    )} km, ~${Math.round(winner.totalStopTimeMin)} min totales).`;
+    )} km, ~${Math.round(winner.totalStopTimeMin)} min totales) y la más rentable en euros reales.`;
   }
 
   return {
@@ -298,7 +331,6 @@ export function rankEvaluatedStations(evaluated) {
       rank: idx + 1,
       diffFromWinnerEur: st.totalMoneyCostEur - winner.totalMoneyCostEur,
       extraMinVsWinner: Math.round(st.totalStopTimeMin - winner.totalStopTimeMin),
-      extraMinVsFastest: Math.round(st.totalStopTimeMin - fastest.totalStopTimeMin),
       isFastest: st.id === fastest.id,
       isCheapestMoney: st.id === cheapestOverall.id,
     })),
@@ -306,8 +338,8 @@ export function rankEvaluatedStations(evaluated) {
       winnerId: winner.id,
       fastestId: fastest.id,
       cheapestMoneyId: cheapestOverall.id,
-      withinLimitCount: withinLimit.length,
-      overLimitCount: overLimit.length,
+      withinLimitCount,
+      overLimitCount,
       savingsVsAvgEur,
       avgMoneyCost,
       reason,
