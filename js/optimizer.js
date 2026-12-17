@@ -1,13 +1,18 @@
 /**
- * Motor de optimización de gasolinera en ruta A -> B.
+ * Motor de optimización de gasolinera en ruta A -> B (modelo humano).
  *
- * Combina tres factores reales:
- * 1. Precio del carburante por litro (MITECO) × litros a repostar.
- * 2. Combustible quemado en el desvío (km extra ida y vuelta × consumo del coche × precio).
- * 3. Tiempo extra total (conducción del desvío + atasco estimado o real) × valor de tu tiempo (€/h).
+ * Separa de forma clara y transparente:
+ * 1. Coste monetario REAL en € = Repostaje (L × €/L) + Gasolina quemada en el desvío (ida y vuelta).
+ * 2. Tiempo total invertido (min) = Desvío real por carretera (con tráfico) + tiempo de repostaje (~5 min).
+ * 3. Límite máximo de tiempo que el usuario acepta invertir (ej. 15 min):
+ *    - Prioriza las gasolineras que entran dentro de tu límite ordenadas por menor coste real en €.
+ *    - Si hay alguna más barata que supera tu límite de tiempo, la muestra con una alerta clara
+ *      para que tú valores si te compensa o no.
  */
 
 import { computeBoundingBox, distanceToPolyline, samplePolyline } from './geo.js';
+
+export const DEFAULT_REFUEL_STOP_MIN = 5; // minutos estimados en surtidor/pago
 
 export const FUEL_TYPES = {
   g95: { label: 'Gasolina 95 E5', short: 'G95', mitecoKey: 'Precio Gasolina 95 E5' },
@@ -19,40 +24,30 @@ export const FUEL_TYPES = {
 
 /**
  * Estima el factor de congestión de tráfico en España según hora y día
- * cuando no se dispone de API de tráfico en vivo (TomTom).
- *
- * Devuelve un multiplicador extra sobre el tiempo de desvío (0 = sin atasco, 0.65 = atasco fuerte)
- * y una etiqueta descriptiva.
- *
- * @param {Date} [now]
- * @param {'auto'|'fluido'|'moderado'|'atasco'} [mode]
- * @returns {{ extraFactor: number, label: string, level: 'low'|'medium'|'high' }}
+ * cuando no hay clave de TomTom configurada para tráfico real en directo.
  */
 export function estimateTrafficProfile(now = new Date(), mode = 'auto') {
   if (mode === 'fluido') {
-    return { extraFactor: 0.05, label: 'Fluido (manual)', level: 'low' };
+    return { extraFactor: 0.05, label: 'Fluido (estimado)', level: 'low' };
   }
   if (mode === 'moderado') {
-    return { extraFactor: 0.28, label: 'Moderado (manual)', level: 'medium' };
+    return { extraFactor: 0.28, label: 'Moderado (estimado)', level: 'medium' };
   }
   if (mode === 'atasco') {
-    return { extraFactor: 0.65, label: 'Atasco intenso (manual)', level: 'high' };
+    return { extraFactor: 0.65, label: 'Atasco (estimado)', level: 'high' };
   }
 
-  const day = now.getDay(); // 0 = domingo, 6 = sábado
+  const day = now.getDay();
   const hour = now.getHours() + now.getMinutes() / 60;
   const isWeekday = day >= 1 && day <= 5;
 
   if (isWeekday) {
-    // Hora punta mañana (07:30 - 09:30)
     if (hour >= 7.5 && hour <= 9.5) {
       return { extraFactor: 0.5, label: 'Hora punta mañana', level: 'high' };
     }
-    // Mediodía / salida colegios-trabajo (13:30 - 15:30)
     if (hour >= 13.5 && hour <= 15.5) {
-      return { extraFactor: 0.3, label: 'Tráfico de mediodía', level: 'medium' };
+      return { extraFactor: 0.3, label: 'Tráfico mediodía', level: 'medium' };
     }
-    // Hora punta tarde (17:30 - 20:30), más fuerte los viernes
     if (hour >= 17.5 && hour <= 20.5) {
       const isFriday = day === 5;
       return {
@@ -61,44 +56,32 @@ export function estimateTrafficProfile(now = new Date(), mode = 'auto') {
         level: 'high',
       };
     }
-    // Horas valle diurnas
     if (hour >= 9.5 && hour <= 21.5) {
       return { extraFactor: 0.16, label: 'Tráfico normal', level: 'low' };
     }
-    // Noche
-    return { extraFactor: 0.04, label: 'Tráfico nocturno fluido', level: 'low' };
+    return { extraFactor: 0.04, label: 'Tráfico fluido', level: 'low' };
   }
 
-  // Fin de semana
   if (hour >= 11 && hour <= 14.5) {
     return { extraFactor: 0.22, label: 'Tráfico fin de semana', level: 'medium' };
   }
   if (day === 0 && hour >= 18 && hour <= 21.5) {
-    return { extraFactor: 0.38, label: 'Operación retorno domingo', level: 'high' };
+    return { extraFactor: 0.38, label: 'Retorno domingo', level: 'high' };
   }
   return { extraFactor: 0.08, label: 'Tráfico fluido', level: 'low' };
 }
 
 /**
- * Filtra las gasolineras dentro del corredor de la ruta A -> B y preselecciona
- * las mejores candidatas para consultar ruta real (OSRM / TomTom).
- *
- * Garantiza incluir tanto las más baratas como las más pegadas a la ruta
- * ("de paso") para no perder nunca una estación sin desvío que gane en coste real.
- *
- * @param {Array<Object>} stations
- * @param {Array<[number, number]>} basePolyline
- * @param {Object} params
- * @returns {Array<Object>}
+ * Filtra las gasolineras dentro del corredor A -> B y preselecciona
+ * una mezcla equilibrada de las más baratas en dinero real y las más cercanas ("de paso").
  */
 export function selectCorridorCandidates(stations, basePolyline, params) {
   const {
     fuelType = 'g95',
-    maxDetourKm = 6,
+    maxDetourKm = 8,
     liters = 45,
     consumptionL100 = 6.5,
-    timeValueEurPerHour = 12,
-    maxCandidates = 12,
+    maxCandidates = 10,
   } = params;
 
   const sampled = samplePolyline(basePolyline, 0.5);
@@ -120,29 +103,24 @@ export function selectCorridorCandidates(stations, basePolyline, params) {
 
     const { distanceKm, progress } = distanceToPolyline(st.lat, st.lon, sampled);
     if (distanceKm <= maxDetourKm) {
-      // Estimación rápida (ida y vuelta ~ 2.4x distancia perpendicular por carreteras)
       const estDetourKm = distanceKm * 2.4;
-      const estDetourMin = (estDetourKm / 40) * 60;
-      const estTotalCost =
-        liters * price +
-        (estDetourKm / 100) * consumptionL100 * price +
-        (estDetourMin / 60) * timeValueEurPerHour;
+      const estMoneyCost =
+        liters * price + (estDetourKm / 100) * consumptionL100 * price;
 
       inCorridor.push({
         ...st,
         price,
         corridorDistKm: distanceKm,
         routeProgress: progress,
-        estTotalCost,
+        estMoneyCost,
       });
     }
   }
 
   if (inCorridor.length <= maxCandidates) {
-    return inCorridor.sort((a, b) => a.estTotalCost - b.estTotalCost);
+    return inCorridor.sort((a, b) => a.estMoneyCost - b.estMoneyCost);
   }
 
-  // Mezclamos: mejores por coste estimado + más baratas absolutas + más pegadas a la ruta
   const picked = new Map();
   const addTop = (list, limit) => {
     for (const item of list.slice(0, limit)) {
@@ -151,31 +129,27 @@ export function selectCorridorCandidates(stations, basePolyline, params) {
     }
   };
 
-  const byEstCost = [...inCorridor].sort((a, b) => a.estTotalCost - b.estTotalCost);
-  const byCheapest = [...inCorridor].sort((a, b) => a.price - b.price);
+  const byMoney = [...inCorridor].sort((a, b) => a.estMoneyCost - b.estMoneyCost);
   const byClosest = [...inCorridor].sort((a, b) => a.corridorDistKm - b.corridorDistKm);
+  const byCheapest = [...inCorridor].sort((a, b) => a.price - b.price);
 
-  addTop(byEstCost, Math.ceil(maxCandidates * 0.5));
-  addTop(byClosest, Math.ceil(maxCandidates * 0.25));
+  addTop(byMoney, Math.ceil(maxCandidates * 0.45));
+  addTop(byClosest, Math.ceil(maxCandidates * 0.35));
   addTop(byCheapest, maxCandidates);
 
   return Array.from(picked.values());
 }
 
 /**
- * Calcula el desglose completo de coste real para una gasolinera con su ruta real A -> S -> B.
- *
- * @param {Object} station
- * @param {Object} baseRoute  { distanceKm, durationMin, trafficDelayMin? }
- * @param {Object} viaRoute   { distanceKm, durationMin, trafficDelayMin?, isLiveTraffic?, geometry? }
- * @param {Object} params     { liters, consumptionL100, timeValueEurPerHour, trafficMode, now }
- * @returns {Object}
+ * Calcula coste monetario REAL (repostaje + combustible del desvío) y tiempo REAL
+ * (desvío con tráfico + parada en surtidor) para una gasolinera.
  */
 export function evaluateStation(station, baseRoute, viaRoute, params) {
   const {
     liters = 45,
     consumptionL100 = 6.5,
-    timeValueEurPerHour = 12,
+    maxTimeMin = 15,
+    refuelStopMin = DEFAULT_REFUEL_STOP_MIN,
     trafficMode = 'auto',
     now = new Date(),
   } = params;
@@ -190,7 +164,6 @@ export function evaluateStation(station, baseRoute, viaRoute, params) {
   let trafficLevel = 'low';
 
   if (viaRoute.isLiveTraffic) {
-    // TomTom: durationMin ya incluye tráfico real y trafficDelayMin indica la demora por atasco
     const baseDelay = baseRoute.trafficDelayMin || 0;
     const viaDelay = viaRoute.trafficDelayMin || 0;
     trafficDelayMin = Math.max(0, viaDelay - baseDelay);
@@ -206,9 +179,7 @@ export function evaluateStation(station, baseRoute, viaRoute, params) {
       trafficLevel = 'low';
     }
   } else {
-    // Modo sin clave API: combinamos franja horaria + tipo de vía del desvío (urbano vs autovía)
     const profile = estimateTrafficProfile(now, trafficMode);
-    // Velocidad media del desvío: si es baja (< 35 km/h), implica zona urbana/semáforos con más congestión
     const avgDetourSpeedKmh =
       rawExtraDriveMin > 0.25 ? extraDistanceKm / (rawExtraDriveMin / 60) : 60;
     const urbanFactor = avgDetourSpeedKmh < 32 ? 1.35 : avgDetourSpeedKmh < 50 ? 1.0 : 0.55;
@@ -219,45 +190,38 @@ export function evaluateStation(station, baseRoute, viaRoute, params) {
       trafficDelayMin >= 4 ? 'high' : trafficDelayMin >= 1.5 ? 'medium' : profile.level;
   }
 
-  // En modo en vivo (TomTom), rawExtraDriveMin ya incluye el atasco; en modo estimado lo sumamos
-  const totalExtraMin = viaRoute.isLiveTraffic
+  // Tiempo de desvío en coche (incluyendo tráfico)
+  const detourDriveMin = viaRoute.isLiveTraffic
     ? rawExtraDriveMin
     : rawExtraDriveMin + trafficDelayMin;
 
-  const freeFlowExtraMin = viaRoute.isLiveTraffic
-    ? Math.max(0, rawExtraDriveMin - trafficDelayMin)
-    : rawExtraDriveMin;
+  // Tiempo total que inviertes en parar a repostar (desvío + surtidor)
+  const totalStopTimeMin = detourDriveMin + refuelStopMin;
+  const exceedsMaxTime = Math.round(totalStopTimeMin) > maxTimeMin;
 
-  // 1. Coste directo del repostaje
+  // Coste monetario 100 % real (sin euros inventados por hora)
   const refuelCostEur = liters * price;
-
-  // 2. Gasolina quemada en el desvío (ida y vuelta)
   const extraFuelLiters = (extraDistanceKm / 100) * consumptionL100;
   const detourFuelCostEur = extraFuelLiters * price;
-
-  // 3. Coste del tiempo extra + atasco
-  const timeCostEur = (totalExtraMin / 60) * timeValueEurPerHour;
-
-  // Coste total efectivo
-  const totalRealCostEur = refuelCostEur + detourFuelCostEur + timeCostEur;
-
-  // Precio efectivo equivalente por litro (si prorrateamos desvío + tiempo sobre los litros repostados)
-  const effectivePricePerLiter = liters > 0 ? totalRealCostEur / liters : price;
+  const totalMoneyCostEur = refuelCostEur + detourFuelCostEur;
+  const effectivePricePerLiter = liters > 0 ? totalMoneyCostEur / liters : price;
 
   return {
     ...station,
     extraDistanceKm,
-    freeFlowExtraMin,
+    detourDriveMin,
     trafficDelayMin,
-    totalExtraMin,
+    refuelStopMin,
+    totalStopTimeMin,
+    exceedsMaxTime,
+    maxTimeMin,
     trafficSource,
     trafficLabel,
     trafficLevel,
     refuelCostEur,
     extraFuelLiters,
     detourFuelCostEur,
-    timeCostEur,
-    totalRealCostEur,
+    totalMoneyCostEur,
     effectivePricePerLiter,
     viaDistanceKm: viaRoute.distanceKm,
     viaDurationMin: viaRoute.durationMin + (viaRoute.isLiveTraffic ? 0 : trafficDelayMin),
@@ -266,50 +230,86 @@ export function evaluateStation(station, baseRoute, viaRoute, params) {
 }
 
 /**
- * Ordena las estaciones evaluadas por coste total real y genera explicaciones
- * claras en español comparando la ganadora con la más barata de cartel y la media.
+ * Ordena las estaciones evaluadas:
+ * 1) Primero las que entran dentro de tu límite máximo de tiempo, de menor a mayor coste real en €.
+ * 2) Después las que superan tu límite de tiempo (con alerta visible), también por coste real en €.
  *
- * @param {Array<Object>} evaluated
- * @returns {{ ranked: Array<Object>, summary: Object }}
+ * Genera comparaciones humanas claras: ahorro real en € y minutos extra respecto a la más de paso.
  */
 export function rankEvaluatedStations(evaluated) {
   if (!evaluated || evaluated.length === 0) {
     return { ranked: [], summary: null };
   }
 
-  const ranked = [...evaluated].sort((a, b) => a.totalRealCostEur - b.totalRealCostEur);
-  const winner = ranked[0];
-  const cheapestByPrice = [...evaluated].sort((a, b) => a.price - b.price)[0];
-  const avgTotalCost =
-    evaluated.reduce((acc, s) => acc + s.totalRealCostEur, 0) / evaluated.length;
+  const withinLimit = evaluated
+    .filter((s) => !s.exceedsMaxTime)
+    .sort((a, b) => a.totalMoneyCostEur - b.totalMoneyCostEur);
+  const overLimit = evaluated
+    .filter((s) => s.exceedsMaxTime)
+    .sort((a, b) => a.totalMoneyCostEur - b.totalMoneyCostEur);
 
-  const savingsVsAvgEur = Math.max(0, avgTotalCost - winner.totalRealCostEur);
+  const ordered = [...withinLimit, ...overLimit];
+  const winner = ordered[0];
+  const fastest = [...evaluated].sort((a, b) => a.totalStopTimeMin - b.totalStopTimeMin)[0];
+  const cheapestOverall = [...evaluated].sort(
+    (a, b) => a.totalMoneyCostEur - b.totalMoneyCostEur
+  )[0];
+  const avgMoneyCost =
+    evaluated.reduce((acc, s) => acc + s.totalMoneyCostEur, 0) / evaluated.length;
+
+  const savingsVsAvgEur = Math.max(0, avgMoneyCost - winner.totalMoneyCostEur);
 
   let reason = '';
-  if (cheapestByPrice.id === winner.id) {
-    reason = `Es la más barata del trayecto (${winner.price.toFixed(3)} €/L) y además su desvío es muy contenido (+${winner.extraDistanceKm.toFixed(1)} km, +${Math.round(winner.totalExtraMin)} min).`;
+  const winnerName = winner.municipality
+    ? `${winner.brand} (${winner.municipality})`
+    : winner.brand;
+
+  if (withinLimit.length === 0) {
+    reason = `Todas las estaciones encontradas superan tu límite de ${winner.maxTimeMin} min. La más rentable es ${winnerName} (${Math.round(
+      winner.totalStopTimeMin
+    )} min totales).`;
+  } else if (cheapestOverall.id !== winner.id && cheapestOverall.exceedsMaxTime) {
+    const saveDiff = winner.totalMoneyCostEur - cheapestOverall.totalMoneyCostEur;
+    const extraMin = Math.round(cheapestOverall.totalStopTimeMin - winner.totalStopTimeMin);
+    const cheapName =
+      cheapestOverall.brand === winner.brand && cheapestOverall.municipality
+        ? `${cheapestOverall.brand} (${cheapestOverall.municipality})`
+        : cheapestOverall.brand;
+    reason = `Mejor equilibrio dentro de tus ${winner.maxTimeMin} min (${Math.round(
+      winner.totalStopTimeMin
+    )} min totales). ${cheapName} te ahorraría ${saveDiff.toFixed(
+      2
+    )} € más, pero te cuesta +${extraMin} min extra.`;
+  } else if (fastest.id !== winner.id) {
+    const saveVsFastest = fastest.totalMoneyCostEur - winner.totalMoneyCostEur;
+    const extraMinVsFastest = Math.round(winner.totalStopTimeMin - fastest.totalStopTimeMin);
+    reason = `La más barata en coste real dentro de tu límite: ahorras ${saveVsFastest.toFixed(
+      2
+    )} € reales respecto a la más directa por solo +${extraMinVsFastest} min más.`;
   } else {
-    const extraDiff = cheapestByPrice.totalRealCostEur - winner.totalRealCostEur;
-    const extraMinDiff = Math.max(0, cheapestByPrice.totalExtraMin - winner.totalExtraMin);
-    const cheapestName =
-      cheapestByPrice.brand === winner.brand && cheapestByPrice.municipality
-        ? `${cheapestByPrice.brand} (${cheapestByPrice.municipality})`
-        : cheapestByPrice.brand;
-    reason = `Aunque ${cheapestName} es más barata en poste (${cheapestByPrice.price.toFixed(3)} €/L), desviarte hasta ella te haría perder ${extraDiff.toFixed(2)} € reales extra (+${extraMinDiff.toFixed(0)} min y más combustible quemado).`;
+    reason = `Es a la vez la más rentable en euros reales y la más rápida de paso (+${winner.extraDistanceKm.toFixed(
+      1
+    )} km, ~${Math.round(winner.totalStopTimeMin)} min totales).`;
   }
 
   return {
-    ranked: ranked.map((st, idx) => ({
+    ranked: ordered.map((st, idx) => ({
       ...st,
       rank: idx + 1,
-      diffFromWinnerEur: st.totalRealCostEur - winner.totalRealCostEur,
-      isCheapestSticker: st.id === cheapestByPrice.id,
+      diffFromWinnerEur: st.totalMoneyCostEur - winner.totalMoneyCostEur,
+      extraMinVsWinner: Math.round(st.totalStopTimeMin - winner.totalStopTimeMin),
+      extraMinVsFastest: Math.round(st.totalStopTimeMin - fastest.totalStopTimeMin),
+      isFastest: st.id === fastest.id,
+      isCheapestMoney: st.id === cheapestOverall.id,
     })),
     summary: {
       winnerId: winner.id,
-      cheapestStickerId: cheapestByPrice.id,
+      fastestId: fastest.id,
+      cheapestMoneyId: cheapestOverall.id,
+      withinLimitCount: withinLimit.length,
+      overLimitCount: overLimit.length,
       savingsVsAvgEur,
-      avgTotalCost,
+      avgMoneyCost,
       reason,
       evaluatedCount: evaluated.length,
     },

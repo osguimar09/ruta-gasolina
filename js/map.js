@@ -18,12 +18,14 @@ export class RouteMap {
 
     L.control.zoom({ position: 'bottomright' }).addTo(this.map);
 
-    // Teselas estándar de OpenStreetMap (gratuitas, sin API key)
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(this.map);
+    // Teselas Esri World Street Map: limpias, modernas, sin clave API ni marcas de agua
+    L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      {
+        attribution: 'Tiles &copy; Esri',
+        maxZoom: 18,
+      }
+    ).addTo(this.map);
 
     this.baseRouteLayer = null;
     this.viaRouteLayer = null;

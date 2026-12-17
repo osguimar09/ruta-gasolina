@@ -6,7 +6,7 @@
     <title>RutaGasolina — Mejor gasolinera real en tu trayecto A → B</title>
     <meta
       name="description"
-      content="Calcula la mejor gasolinera en tu ruta A → B en España combinando precios oficiales MITECO, combustible gastado en el desvío y tiempo real con tráfico."
+      content="Encuentra la gasolinera más rentable en tu ruta A → B en España combinando precios MITECO, combustible del desvío y tiempo real con tráfico."
     />
     <link
       rel="icon"
@@ -17,7 +17,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
       rel="stylesheet"
     />
 
@@ -30,11 +30,27 @@
     <link rel="stylesheet" href="./css/styles.css" />
   </head>
   <body>
-    <div class="app-shell">
-      <aside class="sidebar" aria-label="Planificador de repostaje en ruta">
-        <header class="app-header">
-          <div class="brand-block">
-            <div class="brand-mark" aria-hidden="true">
+    <div class="viewport">
+      <!-- Mapa a pantalla completa -->
+      <main class="map-canvas" aria-label="Mapa de ruta y gasolineras">
+        <div id="map"></div>
+        <div class="map-legend" id="map-legend" hidden>
+          <div class="legend-item">
+            <span class="legend-line legend-direct"></span>
+            <span>Directa</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-line legend-via"></span>
+            <span>Con parada</span>
+          </div>
+        </div>
+      </main>
+
+      <!-- Panel flotante limpio -->
+      <aside class="floating-panel" aria-label="Planificador RutaGasolina">
+        <header class="panel-header">
+          <div class="brand">
+            <div class="brand-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M3 22V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17" />
                 <path d="M15 10h2a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L19 5" />
@@ -42,16 +58,19 @@
                 <rect x="6" y="7" width="6" height="5" rx="1" />
               </svg>
             </div>
-            <div>
+            <div class="brand-text">
               <h1>RutaGasolina</h1>
-              <p class="subtitle">Precio MITECO + desvío + tráfico real</p>
+              <div class="live-meta" id="data-status">
+                <span class="status-dot" id="status-dot"></span>
+                <span id="status-text">Cargando precios MITECO…</span>
+              </div>
             </div>
           </div>
 
-          <div class="header-actions">
+          <div class="header-tools">
             <button
               id="btn-refresh-prices"
-              class="icon-btn"
+              class="tool-btn"
               type="button"
               title="Actualizar precios MITECO"
               aria-label="Actualizar precios MITECO"
@@ -63,10 +82,10 @@
             </button>
             <button
               id="btn-open-settings"
-              class="icon-btn"
+              class="tool-btn"
               type="button"
-              title="Ajustes de tráfico en vivo (TomTom)"
-              aria-label="Ajustes de tráfico en vivo"
+              title="Tráfico en vivo (TomTom)"
+              aria-label="Configurar tráfico en vivo"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="3" />
@@ -76,283 +95,302 @@
           </div>
         </header>
 
-        <div class="status-strip" id="data-status" role="status" aria-live="polite">
-          <span class="status-dot" id="status-dot"></span>
-          <span id="status-text">Cargando precios de gasolineras...</span>
-        </div>
+        <!-- Selector limpio de pestañas -->
+        <nav class="tab-bar" role="tablist" aria-label="Secciones">
+          <button type="button" class="tab-btn active" id="tab-route" role="tab" aria-selected="true">
+            Buscar en ruta
+          </button>
+          <button type="button" class="tab-btn" id="tab-tank" role="tab" aria-selected="false">
+            <span>Mi Peugeot 308</span>
+            <span class="tab-pill" id="tab-tank-pill">75%</span>
+          </button>
+        </nav>
 
-        <section class="tank-card" id="tank-card" aria-label="Estimación de depósito Peugeot 308">
-          <div class="tank-top">
-            <div>
-              <span class="tank-kicker">Peugeot 308 (60 L) · Estimación automática</span>
-              <div class="tank-headline">
-                <strong id="tank-pct-label">~75 %</strong>
-                <span id="tank-liters-label">(45 L estimados)</span>
-              </div>
-            </div>
-            <div class="tank-next-box">
-              <span class="tank-next-label">Próximo repostaje</span>
-              <strong id="tank-next-date" class="tank-next-date">—</strong>
-            </div>
-          </div>
+        <!-- Scroll interno del panel -->
+        <div class="panel-body">
+          <!-- VISTA 1: RUTA A -> B -->
+          <div id="view-route" class="view-pane">
+            <form id="route-form" class="search-block" autocomplete="off">
+              <div class="route-box">
+                <div class="route-connector" aria-hidden="true">
+                  <span class="dot-a"></span>
+                  <span class="dot-line"></span>
+                  <span class="dot-b"></span>
+                </div>
 
-          <div class="tank-bar-track" aria-hidden="true">
-            <div class="tank-bar-fill" id="tank-bar-fill" style="width: 75%"></div>
-            <div class="tank-reserve-mark" title="Reserva (~15%)"></div>
-          </div>
+                <div class="route-fields">
+                  <div class="input-wrap">
+                    <label for="input-origin" class="sr-only">Origen (A)</label>
+                    <input
+                      id="input-origin"
+                      type="text"
+                      placeholder="Origen (ej. Moncada, Valencia…)"
+                      required
+                    />
+                    <button
+                      id="btn-my-location"
+                      type="button"
+                      class="mini-icon-btn"
+                      title="Mi ubicación"
+                      aria-label="Usar mi ubicación actual"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="3" />
+                        <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                      </svg>
+                    </button>
+                    <ul id="suggestions-origin" class="suggestions-list" role="listbox" hidden></ul>
+                  </div>
 
-          <div class="tank-meta-row">
-            <span id="tank-days-left">Quedan ~8 días laborales (4,1 L/día)</span>
-            <div class="tank-actions">
-              <button type="button" id="btn-tank-checkin" class="tank-link-btn">Aguja</button>
-              <button type="button" id="btn-tank-refuel" class="tank-link-btn">Repostaje</button>
-              <button type="button" id="btn-tank-agenda" class="tank-link-btn tank-link-accent">Sincronizar Agenda</button>
-            </div>
-          </div>
+                  <div class="route-divider"></div>
 
-          <div class="tank-agenda-status" id="tank-agenda-status">
-            <span id="tank-agenda-msg">Calendario Ford Almussafes (offline). Conecta tu Agenda para leer tus días reales y crear el evento.</span>
-            <button type="button" id="btn-tank-ics" class="tank-ics-mini" title="Descargar evento .ics">.ics</button>
-          </div>
+                  <div class="input-wrap">
+                    <label for="input-destination" class="sr-only">Destino (B)</label>
+                    <input
+                      id="input-destination"
+                      type="text"
+                      placeholder="Destino (ej. Almussafes, Alicante…)"
+                      required
+                    />
+                    <ul id="suggestions-destination" class="suggestions-list" role="listbox" hidden></ul>
+                  </div>
+                </div>
 
-          <div class="tank-prompt" id="tank-checkin-prompt" hidden>
-            <div class="tank-prompt-header">
-              <span>¿Por dónde va la aguja hoy? (afina la estimación)</span>
-              <button type="button" id="btn-dismiss-checkin" class="tank-close-mini" aria-label="Cerrar">✕</button>
-            </div>
-            <div class="needle-chips">
-              <button type="button" class="needle-chip" data-pct="15">Reserva (15%)</button>
-              <button type="button" class="needle-chip" data-pct="25">25%</button>
-              <button type="button" class="needle-chip" data-pct="50">50%</button>
-              <button type="button" class="needle-chip" data-pct="75">75%</button>
-              <button type="button" class="needle-chip" data-pct="100">Lleno</button>
-            </div>
-          </div>
-
-          <form class="tank-refuel-form" id="tank-refuel-form" hidden>
-            <div class="tank-refuel-grid">
-              <label>
-                <span>Importe (€)</span>
-                <input id="refuel-euros" type="number" step="0.5" min="5" max="150" value="40" required />
-              </label>
-              <label>
-                <span>Precio (€/L)</span>
-                <input id="refuel-price" type="number" step="0.001" min="0.5" max="3" value="1.489" required />
-              </label>
-              <label>
-                <span>Aguja final (%)</span>
-                <input id="refuel-pct" type="number" step="5" min="15" max="100" placeholder="Ej. 75" />
-              </label>
-            </div>
-            <div class="tank-refuel-actions">
-              <button type="button" id="btn-cancel-refuel" class="secondary-btn">Cancelar</button>
-              <button type="submit" class="primary-btn">Guardar y calibrar</button>
-            </div>
-          </form>
-        </section>
-
-        <form id="route-form" class="route-card" autocomplete="off">
-          <div class="route-inputs-grid">
-            <div class="field-group">
-              <label for="input-origin" class="sr-only">Punto A (Origen)</label>
-              <div class="input-with-prefix">
-                <span class="point-badge point-a">A</span>
-                <input
-                  id="input-origin"
-                  type="text"
-                  placeholder="Origen (ej. Valencia, Calle Colón...)"
-                  required
-                />
                 <button
-                  id="btn-my-location"
+                  id="btn-swap"
                   type="button"
-                  class="inline-icon-btn"
-                  title="Usar mi ubicación actual"
-                  aria-label="Usar mi ubicación actual"
+                  class="swap-circle"
+                  title="Intercambiar origen y destino"
+                  aria-label="Intercambiar origen y destino"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="3" />
-                    <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                    <path d="M7 16V4m0 0-3 3m3-3 3 3M17 8v12m0 0 3-3m-3 3-3-3" />
                   </svg>
                 </button>
               </div>
-              <ul id="suggestions-origin" class="suggestions-list" role="listbox" hidden></ul>
+
+              <!-- Combustible -->
+              <div class="fuel-row" role="radiogroup" aria-label="Combustible">
+                <button type="button" class="fuel-chip active" data-fuel="g95">95</button>
+                <button type="button" class="fuel-chip" data-fuel="g98">98</button>
+                <button type="button" class="fuel-chip" data-fuel="diesel">Diésel</button>
+                <button type="button" class="fuel-chip" data-fuel="dieselPlus">Diésel+</button>
+                <button type="button" class="fuel-chip" data-fuel="glp">GLP</button>
+              </div>
+
+              <!-- Control humano principal: tiempo máximo que aceptas invertir -->
+              <div class="max-time-box">
+                <div class="max-time-head">
+                  <label for="slider-max-time">Máximo que quiero invertir en parar</label>
+                  <strong class="mono-strong" id="val-max-time">15 min</strong>
+                </div>
+                <input id="slider-max-time" type="range" min="6" max="30" step="1" value="15" />
+                <div class="max-time-foot">
+                  <span>Incluye desvío con tráfico + ~5 min de repostaje</span>
+                  <div class="quick-mins">
+                    <button type="button" class="min-pill" data-min="10">10m</button>
+                    <button type="button" class="min-pill active" data-min="15">15m</button>
+                    <button type="button" class="min-pill" data-min="20">20m</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Parámetros secundarios plegados para no ensuciar la pantalla -->
+              <details class="extra-params">
+                <summary>
+                  <span>Ajustes del coche y tráfico</span>
+                  <span class="summary-chip" id="params-summary">45 L · 6,5 L/100 · 8 km</span>
+                </summary>
+                <div class="extra-grid">
+                  <div class="slider-field">
+                    <div class="slider-head">
+                      <label for="slider-liters">Litros a repostar</label>
+                      <strong class="mono-val" id="val-liters">45 L</strong>
+                    </div>
+                    <input id="slider-liters" type="range" min="10" max="60" step="5" value="45" />
+                  </div>
+
+                  <div class="slider-field">
+                    <div class="slider-head">
+                      <label for="slider-consumption">Consumo medio</label>
+                      <strong class="mono-val" id="val-consumption">6,5 L/100</strong>
+                    </div>
+                    <input id="slider-consumption" type="range" min="3.5" max="14" step="0.5" value="6.5" />
+                  </div>
+
+                  <div class="two-cols">
+                    <div class="select-field">
+                      <label for="select-traffic">Tráfico (sin TomTom)</label>
+                      <select id="select-traffic">
+                        <option value="auto">Automático (hora)</option>
+                        <option value="fluido">Fluido</option>
+                        <option value="moderado">Moderado</option>
+                        <option value="atasco">Atasco</option>
+                      </select>
+                    </div>
+                    <div class="select-field">
+                      <label for="select-corridor">Radio búsqueda</label>
+                      <select id="select-corridor">
+                        <option value="4">4 km</option>
+                        <option value="8" selected>8 km</option>
+                        <option value="12">12 km</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <button id="btn-calculate" type="submit" class="cta-btn">
+                <span id="btn-calculate-text">Encontrar mejor gasolinera</span>
+              </button>
+            </form>
+
+            <!-- Banner discreto para activar tráfico real minuto a minuto -->
+            <div class="traffic-mode-bar" id="traffic-mode-bar">
+              <span id="traffic-mode-text">Tráfico estimado por franja horaria</span>
+              <button type="button" id="btn-activate-live-traffic" class="text-action-btn">
+                Activar tráfico real gratis →
+              </button>
             </div>
 
-            <button
-              id="btn-swap"
-              type="button"
-              class="swap-btn"
-              title="Intercambiar origen y destino"
-              aria-label="Intercambiar origen y destino"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M7 16V4m0 0-3 3m3-3 3 3M17 8v12m0 0 3-3m-3 3-3-3" />
-              </svg>
-            </button>
+            <div id="error-banner" class="error-banner" role="alert" hidden></div>
 
-            <div class="field-group">
-              <label for="input-destination" class="sr-only">Punto B (Destino)</label>
-              <div class="input-with-prefix">
-                <span class="point-badge point-b">B</span>
-                <input
-                  id="input-destination"
-                  type="text"
-                  placeholder="Destino (ej. Alicante, Aeropuerto...)"
-                  required
-                />
+            <section id="results-section" class="results-section" aria-label="Resultados" hidden>
+              <div id="route-meta-bar" class="route-meta-bar"></div>
+              <div id="winner-banner" class="winner-card"></div>
+
+              <div class="list-header">
+                <h2>Comparativa real (€ vs tiempo)</h2>
+                <span id="results-count" class="muted-count"></span>
               </div>
-              <ul id="suggestions-destination" class="suggestions-list" role="listbox" hidden></ul>
-            </div>
+              <div id="station-list" class="station-list"></div>
+            </section>
+
+            <section id="empty-state" class="empty-card">
+              <p class="empty-title">Dinero real por un lado, tiempo real por otro</p>
+              <p class="empty-copy">
+                Calculamos exactamente cuánto pagas en euros sumando la gasolina que quemas en el desvío, y te
+                mostramos cuántos minutos te cuesta cada parada para que decidas si te compensa.
+              </p>
+              <div class="examples-row">
+                <button type="button" class="example-pill" data-a="Moncada, Valencia" data-b="Almussafes, Valencia">
+                  Moncada → Almussafes
+                </button>
+                <button type="button" class="example-pill" data-a="Valencia" data-b="Alicante">
+                  Valencia → Alicante
+                </button>
+                <button type="button" class="example-pill" data-a="Madrid" data-b="Toledo">
+                  Madrid → Toledo
+                </button>
+              </div>
+            </section>
           </div>
 
-          <div class="fuel-selector" role="radiogroup" aria-label="Tipo de combustible">
-            <button type="button" class="fuel-chip active" data-fuel="g95">Gasolina 95</button>
-            <button type="button" class="fuel-chip" data-fuel="g98">98</button>
-            <button type="button" class="fuel-chip" data-fuel="diesel">Diésel</button>
-            <button type="button" class="fuel-chip" data-fuel="dieselPlus">Diésel+</button>
-            <button type="button" class="fuel-chip" data-fuel="glp">GLP</button>
-          </div>
-
-          <details class="params-drawer" open>
-            <summary>
-              <span>Parámetros de tu coche y tiempo</span>
-              <span class="params-summary-pill" id="params-summary">45 L · 6,5 L/100 · 12 €/h</span>
-            </summary>
-
-            <div class="sliders-grid">
-              <div class="slider-row">
-                <div class="slider-header">
-                  <label for="slider-liters">Litros a repostar</label>
-                  <strong class="mono-val" id="val-liters">45 L</strong>
+          <!-- VISTA 2: MI PEUGEOT 308 (DEPÓSITO + AGENDA ÓSCAR) -->
+          <div id="view-tank" class="view-pane" hidden>
+            <section class="tank-hero" id="tank-card">
+              <div class="tank-hero-top">
+                <div>
+                  <span class="tank-kicker">Peugeot 308 (2010) · Depósito 60 L</span>
+                  <div class="tank-big-readout">
+                    <strong id="tank-pct-label">~75 %</strong>
+                    <span id="tank-liters-label">45 L estimados</span>
+                  </div>
                 </div>
-                <input id="slider-liters" type="range" min="10" max="80" step="5" value="45" />
-              </div>
-
-              <div class="slider-row">
-                <div class="slider-header">
-                  <label for="slider-consumption">Consumo de tu coche</label>
-                  <strong class="mono-val" id="val-consumption">6,5 L/100 km</strong>
-                </div>
-                <input id="slider-consumption" type="range" min="3.5" max="15" step="0.5" value="6.5" />
-              </div>
-
-              <div class="slider-row">
-                <div class="slider-header">
-                  <label for="slider-time-value">Cuánto vale tu tiempo</label>
-                  <strong class="mono-val" id="val-time-value">12 €/h</strong>
-                </div>
-                <input id="slider-time-value" type="range" min="0" max="40" step="2" value="12" />
-                <p class="slider-hint">0 €/h = solo precio y desvío · 20+ €/h = prioriza no perder tiempo en atascos</p>
-              </div>
-
-              <div class="inline-selects">
-                <div class="mini-field">
-                  <label for="select-traffic">Tráfico</label>
-                  <select id="select-traffic">
-                    <option value="auto">Automático (hora actual)</option>
-                    <option value="fluido">Fluido</option>
-                    <option value="moderado">Moderado</option>
-                    <option value="atasco">Atasco intenso</option>
-                  </select>
-                </div>
-
-                <div class="mini-field">
-                  <label for="select-corridor">Desvío máx.</label>
-                  <select id="select-corridor">
-                    <option value="3">3 km</option>
-                    <option value="6" selected>6 km</option>
-                    <option value="10">10 km</option>
-                    <option value="15">15 km</option>
-                  </select>
+                <div class="tank-date-badge">
+                  <span>Próximo repostaje</span>
+                  <strong id="tank-next-date">—</strong>
                 </div>
               </div>
-            </div>
-          </details>
 
-          <button id="btn-calculate" type="submit" class="primary-btn">
-            <span id="btn-calculate-text">Calcular mejor gasolinera</span>
-          </button>
-        </form>
+              <div class="tank-gauge" aria-hidden="true">
+                <div class="tank-gauge-fill" id="tank-bar-fill" style="width: 75%"></div>
+                <div class="tank-gauge-reserve" title="Reserva (~15%)"></div>
+              </div>
 
-        <div id="error-banner" class="error-banner" role="alert" hidden></div>
+              <p class="tank-days-line" id="tank-days-left">
+                Quedan ~8 días laborales (4,1 L/día a Almussafes)
+              </p>
 
-        <section id="results-section" class="results-section" aria-label="Resultados" hidden>
-          <div id="route-meta-bar" class="route-meta-bar"></div>
+              <div class="tank-btn-grid">
+                <button type="button" id="btn-tank-agenda" class="cta-btn">Sincronizar con Agenda Óscar</button>
+                <div class="tank-sub-actions">
+                  <button type="button" id="btn-tank-checkin" class="soft-btn">Ajustar aguja</button>
+                  <button type="button" id="btn-tank-refuel" class="soft-btn">Anotar repostaje</button>
+                  <button type="button" id="btn-tank-ics" class="soft-btn" title="Descargar calendario .ics">.ics</button>
+                </div>
+              </div>
 
-          <div id="winner-banner" class="winner-banner"></div>
+              <div class="tank-agenda-status" id="tank-agenda-status">
+                <span id="tank-agenda-msg">Usando calendario laboral Ford Almussafes.</span>
+              </div>
 
-          <div class="results-header">
-            <h2>Ranking por coste total real</h2>
-            <span id="results-count" class="results-count"></span>
-          </div>
+              <div class="tank-prompt" id="tank-checkin-prompt" hidden>
+                <div class="tank-prompt-head">
+                  <span>¿Por dónde va la aguja hoy?</span>
+                  <button type="button" id="btn-dismiss-checkin" class="close-mini" aria-label="Cerrar">✕</button>
+                </div>
+                <div class="needle-chips">
+                  <button type="button" class="needle-chip" data-pct="15">Reserva 15%</button>
+                  <button type="button" class="needle-chip" data-pct="25">25%</button>
+                  <button type="button" class="needle-chip" data-pct="50">50%</button>
+                  <button type="button" class="needle-chip" data-pct="75">75%</button>
+                  <button type="button" class="needle-chip" data-pct="100">Lleno</button>
+                </div>
+              </div>
 
-          <div id="station-list" class="station-list"></div>
-        </section>
-
-        <section id="empty-state" class="empty-state">
-          <p class="empty-title">¿Te compensa desviarte por 4 céntimos menos?</p>
-          <p class="empty-desc">
-            Introduce tu punto <strong>A</strong> y tu punto <strong>B</strong>. Buscamos todas las
-            gasolineras cerca del trayecto, calculamos el desvío real por carretera, la gasolina que
-            quemas en ir y volver, y el tiempo extra con tráfico.
-          </p>
-          <div class="quick-examples">
-            <span class="examples-label">Prueba rápida:</span>
-            <button type="button" class="example-chip" data-a="Valencia" data-b="Alicante">
-              Valencia → Alicante
-            </button>
-            <button type="button" class="example-chip" data-a="Madrid" data-b="Toledo">
-              Madrid → Toledo
-            </button>
-            <button type="button" class="example-chip" data-a="Barcelona" data-b="Tarragona">
-              Barcelona → Tarragona
-            </button>
-          </div>
-        </section>
-      </aside>
-
-      <main class="map-pane" aria-label="Mapa de ruta y gasolineras">
-        <div id="map"></div>
-        <div class="map-legend" id="map-legend" hidden>
-          <div class="legend-item">
-            <span class="legend-line legend-direct"></span>
-            <span>Ruta directa</span>
-          </div>
-          <div class="legend-item">
-            <span class="legend-line legend-via"></span>
-            <span>Ruta con parada</span>
+              <form class="tank-refuel-form" id="tank-refuel-form" hidden>
+                <div class="refuel-inputs">
+                  <label>
+                    <span>Importe (€)</span>
+                    <input id="refuel-euros" type="number" step="0.5" min="5" max="150" value="40" required />
+                  </label>
+                  <label>
+                    <span>Precio (€/L)</span>
+                    <input id="refuel-price" type="number" step="0.001" min="0.5" max="3" value="1.489" required />
+                  </label>
+                  <label>
+                    <span>Aguja final (%)</span>
+                    <input id="refuel-pct" type="number" step="5" min="15" max="100" placeholder="Ej. 75" />
+                  </label>
+                </div>
+                <div class="refuel-actions">
+                  <button type="button" id="btn-cancel-refuel" class="soft-btn">Cancelar</button>
+                  <button type="submit" class="cta-btn">Guardar y calibrar</button>
+                </div>
+              </form>
+            </section>
           </div>
         </div>
-      </main>
+      </aside>
     </div>
 
-    <!-- Modal de ajustes para tráfico real en vivo con TomTom -->
+    <!-- Modal de configuración de tráfico real en directo (TomTom) -->
     <dialog id="settings-dialog" class="settings-dialog">
       <form method="dialog" class="dialog-inner">
         <div class="dialog-header">
-          <h3>Tráfico en tiempo real (opcional)</h3>
-          <button type="button" id="btn-close-settings" class="icon-btn" aria-label="Cerrar">✕</button>
+          <h3>Tráfico real en directo (TomTom)</h3>
+          <button type="button" id="btn-close-settings" class="tool-btn" aria-label="Cerrar">✕</button>
         </div>
         <p class="dialog-copy">
-          Por defecto la app calcula rutas reales con <strong>OSRM</strong> y estima congestión según
-          la franja horaria y el tipo de vía del desvío.
+          Las APIs públicas sin clave (como OSRM) no incluyen atascos en directo. Para evaluar los desvíos
+          con el <strong>tráfico real de este minuto</strong>, añade una clave gratuita de
+          <a href="https://developer.tomtom.com/" target="_blank" rel="noopener noreferrer">TomTom Developer</a>
+          (2.500 rutas/día gratis, sin tarjeta).
         </p>
         <p class="dialog-copy">
-          Si quieres <strong>atascos en tiempo real minuto a minuto</strong>, puedes añadir una clave
-          gratuita de <strong>TomTom Routing API</strong> (2.500 peticiones/día gratis). Se guarda solo
-          en tu navegador.
+          Tu clave se guarda únicamente en este navegador y activa automáticamente las demoras reales por atasco.
         </p>
-        <label class="dialog-label" for="input-tomtom-key">API Key de TomTom (opcional)</label>
+        <label class="dialog-label" for="input-tomtom-key">API Key de TomTom</label>
         <input
           id="input-tomtom-key"
           type="password"
-          placeholder="Pega tu clave de TomTom o déjalo vacío"
+          placeholder="Pega aquí tu clave de TomTom"
           autocomplete="off"
         />
         <div class="dialog-actions">
-          <button type="button" id="btn-clear-tomtom" class="secondary-btn">Borrar clave</button>
-          <button type="button" id="btn-save-tomtom" class="primary-btn">Guardar</button>
+          <button type="button" id="btn-clear-tomtom" class="soft-btn">Borrar clave</button>
+          <button type="button" id="btn-save-tomtom" class="cta-btn">Guardar y activar</button>
         </div>
       </form>
     </dialog>

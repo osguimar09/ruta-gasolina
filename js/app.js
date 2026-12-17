@@ -1,7 +1,8 @@
 /**
  * Controlador principal de RutaGasolina.
- * Conecta el formulario A -> B, el autocompletado, los sliders reactivos,
- * la capa de APIs (MITECO + OSRM/TomTom) y el mapa Leaflet.
+ * Modelo humano: dinero real en € (repostaje + combustible del desvío) por un lado,
+ * y tiempo total de parada (desvío con tráfico + ~5 min repostaje) con límite máximo
+ * configurable y alertas claras por otro.
  */
 
 import {
@@ -32,7 +33,7 @@ import {
   upsertRefuelTaskInAgenda,
 } from './agenda-sync.js';
 
-const STORAGE_KEY = 'ruta_gasolina_prefs_v1';
+const STORAGE_KEY = 'ruta_gasolina_prefs_v2';
 const TANK_STORAGE_KEY = 'ruta_gasolina_tank_v1';
 const AGENDA_TOKEN_KEY = 'ruta_gasolina_agenda_token_v1';
 const AGENDA_DAYS_CACHE_KEY = 'ruta_gasolina_agenda_days_v1';
@@ -41,24 +42,22 @@ const state = {
   stations: [],
   stationsUpdatedAt: '',
   stationsSource: '',
-  origin: null, // { lat, lon, shortLabel, label }
+  origin: null,
   destination: null,
   fuelType: 'g95',
   liters: 45,
   consumptionL100: 6.5,
-  timeValueEurPerHour: 12,
+  maxTimeMin: 15,
   trafficMode: 'auto',
-  maxDetourKm: 6,
+  maxDetourKm: 8,
   tomtomKey: '',
-  // Última búsqueda evaluada (para recalcular al instante al mover sliders)
   lastBaseRoute: null,
-  lastViaCandidates: [], // [{ station, viaRoute }]
+  lastViaCandidates: [],
   ranked: [],
   summary: null,
   selectedStationId: null,
 };
 
-// --- DOM Elements ---
 const el = {
   statusDot: document.getElementById('status-dot'),
   statusText: document.getElementById('status-text'),
@@ -70,6 +69,12 @@ const el = {
   btnSaveTomtom: document.getElementById('btn-save-tomtom'),
   btnClearTomtom: document.getElementById('btn-clear-tomtom'),
 
+  tabRoute: document.getElementById('tab-route'),
+  tabTank: document.getElementById('tab-tank'),
+  tabTankPill: document.getElementById('tab-tank-pill'),
+  viewRoute: document.getElementById('view-route'),
+  viewTank: document.getElementById('view-tank'),
+
   form: document.getElementById('route-form'),
   inputOrigin: document.getElementById('input-origin'),
   inputDestination: document.getElementById('input-destination'),
@@ -79,15 +84,20 @@ const el = {
   btnSwap: document.getElementById('btn-swap'),
   fuelChips: document.querySelectorAll('.fuel-chip'),
 
+  sliderMaxTime: document.getElementById('slider-max-time'),
+  valMaxTime: document.getElementById('val-max-time'),
+  minPills: document.querySelectorAll('.min-pill'),
   sliderLiters: document.getElementById('slider-liters'),
   sliderConsumption: document.getElementById('slider-consumption'),
-  sliderTimeValue: document.getElementById('slider-time-value'),
   valLiters: document.getElementById('val-liters'),
   valConsumption: document.getElementById('val-consumption'),
-  valTimeValue: document.getElementById('val-time-value'),
   paramsSummary: document.getElementById('params-summary'),
   selectTraffic: document.getElementById('select-traffic'),
   selectCorridor: document.getElementById('select-corridor'),
+
+  trafficModeBar: document.getElementById('traffic-mode-bar'),
+  trafficModeText: document.getElementById('traffic-mode-text'),
+  btnActivateLiveTraffic: document.getElementById('btn-activate-live-traffic'),
 
   btnCalculate: document.getElementById('btn-calculate'),
   btnCalculateText: document.getElementById('btn-calculate-text'),
@@ -99,30 +109,46 @@ const el = {
   resultsCount: document.getElementById('results-count'),
   stationList: document.getElementById('station-list'),
   mapLegend: document.getElementById('map-legend'),
-  exampleChips: document.querySelectorAll('.example-chip'),
+  examplePills: document.querySelectorAll('.example-pill'),
 };
 
 const routeMap = new RouteMap('map', (stationId) => {
   selectStation(stationId, true);
 });
 
+// --- Pestañas ---
+function switchTab(tab) {
+  const isRoute = tab === 'route';
+  el.tabRoute.classList.toggle('active', isRoute);
+  el.tabTank.classList.toggle('active', !isRoute);
+  el.tabRoute.setAttribute('aria-selected', String(isRoute));
+  el.tabTank.setAttribute('aria-selected', String(!isRoute));
+  el.viewRoute.hidden = !isRoute;
+  el.viewTank.hidden = isRoute;
+  const body = document.querySelector('.panel-body');
+  if (body) body.scrollTop = 0;
+}
+
+el.tabRoute.addEventListener('click', () => switchTab('route'));
+el.tabTank.addEventListener('click', () => switchTab('tank'));
+
 // --- Preferencias ---
 function loadPrefs() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw =
+      localStorage.getItem(STORAGE_KEY) ||
+      localStorage.getItem('ruta_gasolina_prefs_v1');
     if (!raw) return;
     const saved = JSON.parse(raw);
     if (saved.fuelType && FUEL_TYPES[saved.fuelType]) state.fuelType = saved.fuelType;
     if (typeof saved.liters === 'number') state.liters = saved.liters;
     if (typeof saved.consumptionL100 === 'number') state.consumptionL100 = saved.consumptionL100;
-    if (typeof saved.timeValueEurPerHour === 'number') {
-      state.timeValueEurPerHour = saved.timeValueEurPerHour;
-    }
+    if (typeof saved.maxTimeMin === 'number') state.maxTimeMin = saved.maxTimeMin;
     if (saved.trafficMode) state.trafficMode = saved.trafficMode;
     if (typeof saved.maxDetourKm === 'number') state.maxDetourKm = saved.maxDetourKm;
     if (typeof saved.tomtomKey === 'string') state.tomtomKey = saved.tomtomKey;
   } catch {
-    // Ignorar errores de almacenamiento
+    // Ignorar
   }
 }
 
@@ -134,7 +160,7 @@ function savePrefs() {
         fuelType: state.fuelType,
         liters: state.liters,
         consumptionL100: state.consumptionL100,
-        timeValueEurPerHour: state.timeValueEurPerHour,
+        maxTimeMin: state.maxTimeMin,
         trafficMode: state.trafficMode,
         maxDetourKm: state.maxDetourKm,
         tomtomKey: state.tomtomKey,
@@ -146,9 +172,9 @@ function savePrefs() {
 }
 
 function syncControlsFromState() {
+  el.sliderMaxTime.value = String(state.maxTimeMin);
   el.sliderLiters.value = String(state.liters);
   el.sliderConsumption.value = String(state.consumptionL100);
-  el.sliderTimeValue.value = String(state.timeValueEurPerHour);
   el.selectTraffic.value = state.trafficMode;
   el.selectCorridor.value = String(state.maxDetourKm);
   el.inputTomtomKey.value = state.tomtomKey;
@@ -158,15 +184,32 @@ function syncControlsFromState() {
   });
 
   updateSliderLabels();
+  updateTrafficModeBanner();
 }
 
 function updateSliderLabels() {
+  el.valMaxTime.textContent = `${state.maxTimeMin} min`;
   el.valLiters.textContent = `${state.liters} L`;
-  el.valConsumption.textContent = `${state.consumptionL100.toFixed(1).replace('.', ',')} L/100 km`;
-  el.valTimeValue.textContent = `${state.timeValueEurPerHour} €/h`;
+  el.valConsumption.textContent = `${state.consumptionL100.toFixed(1).replace('.', ',')} L/100`;
   el.paramsSummary.textContent = `${state.liters} L · ${state.consumptionL100
     .toFixed(1)
-    .replace('.', ',')} L/100 · ${state.timeValueEurPerHour} €/h`;
+    .replace('.', ',')} L/100 · ${state.maxDetourKm} km`;
+
+  el.minPills.forEach((p) => {
+    p.classList.toggle('active', Number(p.dataset.min) === state.maxTimeMin);
+  });
+}
+
+function updateTrafficModeBanner() {
+  if (state.tomtomKey && state.tomtomKey.trim().length > 8) {
+    el.trafficModeBar.classList.add('is-live');
+    el.trafficModeText.textContent = 'Tráfico en directo activo (TomTom)';
+    el.btnActivateLiveTraffic.textContent = 'Cambiar clave';
+  } else {
+    el.trafficModeBar.classList.remove('is-live');
+    el.trafficModeText.textContent = 'Tráfico estimado por hora (sin clave TomTom)';
+    el.btnActivateLiveTraffic.textContent = 'Activar tráfico real gratis →';
+  }
 }
 
 // --- Carga de precios MITECO ---
@@ -177,7 +220,7 @@ function setStatus(kind, text) {
 
 async function initStations(forceRefresh = false) {
   el.btnRefreshPrices.classList.add('is-spinning');
-  setStatus('', forceRefresh ? 'Actualizando precios desde MITECO...' : 'Cargando precios MITECO...');
+  setStatus('', forceRefresh ? 'Actualizando MITECO…' : 'Cargando precios MITECO…');
 
   try {
     const res = await loadStations(forceRefresh);
@@ -185,41 +228,25 @@ async function initStations(forceRefresh = false) {
     state.stationsUpdatedAt = res.updatedAt;
     state.stationsSource = res.source;
 
-    const trafficTag = state.tomtomKey ? ' · Tráfico TomTom activo' : '';
-    if (res.source === 'miteco-live') {
-      setStatus(
-        'ok',
-        `MITECO en directo (${res.stations.length.toLocaleString('es-ES')} estaciones · ${res.updatedAt})${trafficTag}`
-      );
-    } else if (res.source === 'miteco-cache') {
-      setStatus(
-        'ok',
-        `Precios MITECO (${res.stations.length.toLocaleString('es-ES')} estaciones · ${res.updatedAt})${trafficTag}`
-      );
+    if (res.source === 'miteco-live' || res.source === 'miteco-cache') {
+      setStatus('ok', `MITECO · ${res.stations.length.toLocaleString('es-ES')} estaciones`);
     } else if (res.source === 'github-snapshot') {
-      setStatus(
-        'ok',
-        `MITECO sincronizado (${res.stations.length.toLocaleString('es-ES')} estaciones · ${res.updatedAt})${trafficTag}`
-      );
+      setStatus('ok', `MITECO sync · ${res.stations.length.toLocaleString('es-ES')} estaciones`);
     } else {
-      setStatus(
-        'warn',
-        `Modo respaldo (${res.stations.length} estaciones). Pulsa actualizar cuando MITECO responda.${trafficTag}`
-      );
+      setStatus('warn', `Respaldo (${res.stations.length} est.) · pulsa ↻`);
     }
   } catch (err) {
-    setStatus('error', err.message || 'No se pudieron cargar los precios.');
+    setStatus('error', err.message || 'Error al cargar precios');
   } finally {
     el.btnRefreshPrices.classList.remove('is-spinning');
   }
 }
 
-// --- Autocompletado de direcciones ---
+// --- Autocompletado ---
 function setupAutocomplete(inputEl, listEl, onPick) {
   let timer = null;
-
   inputEl.addEventListener('input', () => {
-    onPick(null); // invalidamos coordenada previa hasta seleccionar o geocodificar al enviar
+    onPick(null);
     clearTimeout(timer);
     const q = inputEl.value.trim();
     if (q.length < 3) {
@@ -252,7 +279,7 @@ function setupAutocomplete(inputEl, listEl, onPick) {
       } catch {
         listEl.hidden = true;
       }
-    }, 320);
+    }, 300);
   });
 
   inputEl.addEventListener('blur', () => {
@@ -275,7 +302,7 @@ el.btnMyLocation.addEventListener('click', () => {
     showError('Tu navegador no soporta geolocalización.');
     return;
   }
-  el.inputOrigin.value = 'Obteniendo ubicación...';
+  el.inputOrigin.value = 'Obteniendo ubicación…';
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
       const { latitude: lat, longitude: lon } = pos.coords;
@@ -285,7 +312,7 @@ el.btnMyLocation.addEventListener('click', () => {
     },
     () => {
       el.inputOrigin.value = '';
-      showError('No se pudo obtener tu ubicación. Escribe el origen manualmente.');
+      showError('No se pudo obtener tu ubicación.');
     },
     { enableHighAccuracy: true, timeout: 8000 }
   );
@@ -302,7 +329,7 @@ el.btnSwap.addEventListener('click', () => {
   el.inputDestination.value = tmpText;
 });
 
-// --- Selección de combustible ---
+// --- Combustible ---
 el.fuelChips.forEach((chip) => {
   chip.addEventListener('click', () => {
     state.fuelType = chip.dataset.fuel;
@@ -314,11 +341,11 @@ el.fuelChips.forEach((chip) => {
   });
 });
 
-// --- Sliders reactivos (recalculan el ranking al instante sin repetir peticiones HTTP) ---
+// --- Sliders reactivos ---
 function handleParamChange() {
+  state.maxTimeMin = Number(el.sliderMaxTime.value);
   state.liters = Number(el.sliderLiters.value);
   state.consumptionL100 = Number(el.sliderConsumption.value);
-  state.timeValueEurPerHour = Number(el.sliderTimeValue.value);
   state.trafficMode = el.selectTraffic.value;
   updateSliderLabels();
   savePrefs();
@@ -328,48 +355,60 @@ function handleParamChange() {
   }
 }
 
+el.sliderMaxTime.addEventListener('input', handleParamChange);
 el.sliderLiters.addEventListener('input', handleParamChange);
 el.sliderConsumption.addEventListener('input', handleParamChange);
-el.sliderTimeValue.addEventListener('input', handleParamChange);
 el.selectTraffic.addEventListener('change', handleParamChange);
+
+el.minPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    el.sliderMaxTime.value = pill.dataset.min;
+    handleParamChange();
+  });
+});
+
 el.selectCorridor.addEventListener('change', () => {
   state.maxDetourKm = Number(el.selectCorridor.value);
+  updateSliderLabels();
   savePrefs();
   if (state.origin && state.destination && state.lastBaseRoute) {
     runSearch();
   }
 });
 
-// --- Botones de ejemplo rápido ---
-el.exampleChips.forEach((chip) => {
-  chip.addEventListener('click', () => {
-    el.inputOrigin.value = chip.dataset.a;
-    el.inputDestination.value = chip.dataset.b;
+// --- Ejemplos rápidos ---
+el.examplePills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    el.inputOrigin.value = pill.dataset.a;
+    el.inputDestination.value = pill.dataset.b;
     state.origin = null;
     state.destination = null;
     runSearch();
   });
 });
 
-// --- Refresco y ajustes ---
+// --- Ajustes TomTom ---
 el.btnRefreshPrices.addEventListener('click', () => initStations(true));
 el.btnOpenSettings.addEventListener('click', () => el.settingsDialog.showModal());
+el.btnActivateLiveTraffic.addEventListener('click', () => el.settingsDialog.showModal());
 el.btnCloseSettings.addEventListener('click', () => el.settingsDialog.close());
+
 el.btnSaveTomtom.addEventListener('click', () => {
   state.tomtomKey = el.inputTomtomKey.value.trim();
   savePrefs();
+  updateTrafficModeBanner();
   el.settingsDialog.close();
-  initStations(false);
   if (state.origin && state.destination && state.lastBaseRoute) {
     runSearch();
   }
 });
+
 el.btnClearTomtom.addEventListener('click', () => {
   state.tomtomKey = '';
   el.inputTomtomKey.value = '';
   savePrefs();
+  updateTrafficModeBanner();
   el.settingsDialog.close();
-  initStations(false);
 });
 
 // --- Búsqueda principal ---
@@ -388,7 +427,7 @@ function clearError() {
   el.errorBanner.textContent = '';
 }
 
-function setLoading(loading, text = 'Calcular mejor gasolinera') {
+function setLoading(loading, text = 'Encontrar mejor gasolinera') {
   el.btnCalculate.disabled = loading;
   el.btnCalculateText.textContent = text;
 }
@@ -410,22 +449,22 @@ async function runSearch() {
   const destText = el.inputDestination.value.trim();
 
   if (!originText || !destText) {
-    showError('Introduce un origen (A) y un destino (B).');
+    showError('Introduce un origen y un destino.');
     return;
   }
 
   if (state.stations.length === 0) {
-    setLoading(true, 'Cargando precios de gasolineras...');
+    setLoading(true, 'Cargando precios…');
     await initStations(false);
     if (state.stations.length === 0) {
       setLoading(false);
-      showError('No hay datos de gasolineras cargados. Pulsa el botón de actualizar.');
+      showError('No hay datos de gasolineras cargados.');
       return;
     }
   }
 
   try {
-    setLoading(true, 'Localizando origen y destino...');
+    setLoading(true, 'Localizando origen y destino…');
     const [origin, destination] = await Promise.all([
       resolveEndpoint(state.origin, originText, 'Origen'),
       resolveEndpoint(state.destination, destText, 'Destino'),
@@ -435,7 +474,7 @@ async function runSearch() {
     el.inputOrigin.value = origin.shortLabel;
     el.inputDestination.value = destination.shortLabel;
 
-    setLoading(true, 'Calculando ruta directa A → B...');
+    setLoading(true, 'Calculando ruta directa…');
     const baseRoute = await fetchRoute(
       [
         [origin.lat, origin.lon],
@@ -444,23 +483,22 @@ async function runSearch() {
       { tomtomKey: state.tomtomKey, withGeometry: true }
     );
 
-    setLoading(true, 'Buscando gasolineras en el corredor...');
+    setLoading(true, 'Buscando gasolineras en ruta…');
     const candidates = selectCorridorCandidates(state.stations, baseRoute.geometry, {
       fuelType: state.fuelType,
       maxDetourKm: state.maxDetourKm,
       liters: state.liters,
       consumptionL100: state.consumptionL100,
-      timeValueEurPerHour: state.timeValueEurPerHour,
       maxCandidates: 10,
     });
 
     if (candidates.length === 0) {
       throw new Error(
-        `No hay gasolineras con ${FUEL_TYPES[state.fuelType].label} a menos de ${state.maxDetourKm} km de esta ruta. Prueba a ampliar el desvío máximo.`
+        `No hay gasolineras con ${FUEL_TYPES[state.fuelType].label} a menos de ${state.maxDetourKm} km de esta ruta.`
       );
     }
 
-    setLoading(true, `Calculando desvío real y tráfico (${candidates.length} candidatas)...`);
+    setLoading(true, `Evaluando desvío y tráfico (${candidates.length})…`);
     const viaResults = await mapWithConcurrency(candidates, 3, async (st) => {
       try {
         const viaRoute = await fetchRoute(
@@ -479,7 +517,7 @@ async function runSearch() {
 
     const validVia = viaResults.filter(Boolean);
     if (validVia.length === 0) {
-      throw new Error('No se pudo calcular el desvío por carretera para las gasolineras.');
+      throw new Error('No se pudo calcular el desvío por carretera.');
     }
 
     state.lastBaseRoute = baseRoute;
@@ -488,7 +526,7 @@ async function runSearch() {
 
     recomputeRankingAndRender();
   } catch (err) {
-    showError(err.message || 'Ha ocurrido un error al calcular la ruta.');
+    showError(err.message || 'Error al calcular la ruta.');
   } finally {
     setLoading(false);
   }
@@ -500,7 +538,7 @@ function recomputeRankingAndRender() {
     evaluateStation(station, state.lastBaseRoute, viaRoute, {
       liters: state.liters,
       consumptionL100: state.consumptionL100,
-      timeValueEurPerHour: state.timeValueEurPerHour,
+      maxTimeMin: state.maxTimeMin,
       trafficMode: state.trafficMode,
       now,
     })
@@ -568,10 +606,10 @@ function renderResults() {
 
   const trafficBadge = base.isLiveTraffic
     ? 'Tráfico en vivo (TomTom)'
-    : `Tráfico estimado (${winner.trafficLabel})`;
+    : `Tráfico: ${winner.trafficLabel}`;
 
   el.routeMetaBar.innerHTML = `
-    <span>Ruta directa: <strong>${base.distanceKm.toFixed(1).replace('.', ',')} km</strong> · <strong>${formatMin(
+    <span>Directa: <strong>${base.distanceKm.toFixed(1).replace('.', ',')} km</strong> · <strong>${formatMin(
     base.durationMin
   )}</strong></span>
     <span>${escapeHtml(trafficBadge)}</span>
@@ -580,17 +618,13 @@ function renderResults() {
   const savingsText =
     state.summary.savingsVsAvgEur >= 0.1
       ? `Ahorras ${formatEur(state.summary.savingsVsAvgEur)}`
-      : 'Mejor equilibrio';
+      : `${Math.round(selected.totalStopTimeMin)} min parada`;
 
   el.winnerBanner.innerHTML = `
     <div class="winner-top">
       <div>
-        <div class="winner-kicker">Mejor parada en ruta · ${escapeHtml(
-          FUEL_TYPES[state.fuelType].short
-        )}</div>
-        <h3 class="winner-title">${escapeHtml(selected.brand)} · ${formatPrice(
-    selected.price
-  )}</h3>
+        <div class="winner-kicker">Recomendada · ${escapeHtml(FUEL_TYPES[state.fuelType].short)}</div>
+        <h3 class="winner-title">${escapeHtml(selected.brand)} · ${formatPrice(selected.price)}</h3>
       </div>
       <span class="winner-savings">${savingsText}</span>
     </div>
@@ -599,7 +633,7 @@ function renderResults() {
       <a class="nav-btn nav-btn-primary" href="${buildGoogleMapsUrl(
         selected
       )}" target="_blank" rel="noopener noreferrer">
-        Abrir ruta A → Parada → B en Google Maps
+        Ir en Google Maps (A → Parada → B)
       </a>
       <a class="nav-btn nav-btn-secondary" href="${buildWazeUrl(
         selected
@@ -609,70 +643,83 @@ function renderResults() {
     </div>
   `;
 
-  el.resultsCount.textContent = `${state.ranked.length} evaluadas`;
+  el.resultsCount.textContent = `${state.summary.withinLimitCount} en tiempo · ${state.ranked.length} total`;
 
   el.stationList.innerHTML = state.ranked
     .map((st) => {
       const isSelected = st.id === selected.id;
       const isWinner = st.rank === 1;
-      const diffLabel = isWinner
-        ? 'Mejor opción real'
-        : `+${formatEur(st.diffFromWinnerEur)} vs #1`;
+      const stopMin = Math.round(st.totalStopTimeMin);
+      const detourMin = Math.max(0, Math.round(st.detourDriveMin));
 
-      const cheapestBadge =
-        st.isCheapestSticker && !isWinner
-          ? '<span class="cheapest-tag">Más barata en poste</span>'
-          : '';
+      const timeClass = st.exceedsMaxTime
+        ? 'is-over'
+        : stopMin >= state.maxTimeMin - 3
+        ? 'is-warn'
+        : '';
 
-      const extraMinRounded = Math.max(0, Math.round(st.totalExtraMin));
-      const jamPart =
-        st.trafficDelayMin >= 1
-          ? ` (${Math.round(st.trafficDelayMin)} min atasco)`
-          : '';
+      let alertHtml = '';
+      if (st.exceedsMaxTime) {
+        const extraOverWinner = Math.max(1, st.extraMinVsWinner);
+        const cheaperNote =
+          st.diffFromWinnerEur < -0.05
+            ? ` para ahorrar ${formatEur(Math.abs(st.diffFromWinnerEur))} reales`
+            : '';
+        alertHtml = `
+          <div class="time-alert-box">
+            ⚠ Supera tu límite de ${state.maxTimeMin} min: te cuesta +${extraOverWinner} min más que #1${cheaperNote}.
+          </div>
+        `;
+      } else if (!isWinner && st.extraMinVsWinner < -2) {
+        alertHtml = `
+          <div class="time-alert-box" style="background:var(--brand-tint);border-color:var(--brand-tint-line);color:var(--green-ink)">
+            ⚡ Te ahorra ${Math.abs(st.extraMinVsWinner)} min frente a #1 por +${formatEur(st.diffFromWinnerEur)}.
+          </div>
+        `;
+      }
+
+      const moneyDiffText = isWinner
+        ? 'Mejor en tu límite'
+        : st.diffFromWinnerEur > 0
+        ? `+${formatEur(st.diffFromWinnerEur)} vs #1`
+        : `${formatEur(st.diffFromWinnerEur)} vs #1`;
 
       return `
-        <article class="station-card ${isSelected ? 'is-selected' : ''}" data-station-id="${escapeHtml(
-        st.id
-      )}" tabindex="0">
-          <div class="station-head">
-            <div class="station-id-block">
-              <span class="rank-badge ${isWinner ? 'is-winner' : ''}">#${st.rank}</span>
+        <article class="station-card ${isSelected ? 'is-selected' : ''} ${
+        st.exceedsMaxTime ? 'is-over-limit' : ''
+      }" data-station-id="${escapeHtml(st.id)}" tabindex="0">
+          <div class="station-top">
+            <div class="station-id">
+              <span class="rank-dot ${isWinner ? 'is-winner' : ''}">#${st.rank}</span>
               <div style="min-width:0">
-                <h3 class="station-brand">${escapeHtml(st.brand)} ${cheapestBadge}</h3>
-                <p class="station-address">${escapeHtml(st.address)}${
+                <h3 class="station-brand">${escapeHtml(st.brand)}</h3>
+                <p class="station-addr">${escapeHtml(st.address)}${
         st.municipality ? `, ${escapeHtml(st.municipality)}` : ''
       }</p>
               </div>
             </div>
-            <div class="station-price-block">
-              <div class="total-cost">${formatEur(st.totalRealCostEur)}</div>
-              <div class="diff-pill ${isWinner ? 'is-best' : ''}">${diffLabel}</div>
+            <div class="station-numbers">
+              <div class="money-hero">${formatEur(st.totalMoneyCostEur)}</div>
+              <span class="time-badge ${timeClass}">⏱ ${stopMin} min</span>
             </div>
           </div>
 
-          <div class="breakdown-grid">
-            <div class="breakdown-cell">
-              <span class="breakdown-label">Repostaje (${state.liters} L)</span>
-              <span class="breakdown-val">${formatEur(st.refuelCostEur)}</span>
-              <span class="breakdown-sub">${formatPrice(st.price)}</span>
+          <div class="station-metrics">
+            <div class="metric-box">
+              <span class="metric-label">Dinero real (${state.liters} L + desvío)</span>
+              <span class="metric-val">${formatPrice(st.price)} · +${formatEur(st.detourFuelCostEur)}</span>
             </div>
-            <div class="breakdown-cell">
-              <span class="breakdown-label">Desvío (ida/vuelta)</span>
-              <span class="breakdown-val">+${formatEur(st.detourFuelCostEur)}</span>
-              <span class="breakdown-sub">+${st.extraDistanceKm
-                .toFixed(1)
-                .replace('.', ',')} km</span>
-            </div>
-            <div class="breakdown-cell">
-              <span class="breakdown-label">Tiempo + tráfico</span>
-              <span class="breakdown-val">+${formatEur(st.timeCostEur)}</span>
-              <span class="breakdown-sub">+${extraMinRounded} min${jamPart}</span>
+            <div class="metric-box">
+              <span class="metric-label">Desvío real (+5 min repostar)</span>
+              <span class="metric-val">+${st.extraDistanceKm.toFixed(1).replace('.', ',')} km · +${detourMin} min</span>
             </div>
           </div>
 
-          <div class="station-footer">
-            <span class="traffic-pill ${st.trafficLevel}">${escapeHtml(st.trafficLabel)}</span>
-            <span>${escapeHtml(st.schedule || 'Horario no especificado')}</span>
+          ${alertHtml}
+
+          <div class="station-foot">
+            <span class="tag-pill ${st.trafficLevel}">${escapeHtml(st.trafficLabel)}</span>
+            <span>${escapeHtml(moneyDiffText)}</span>
           </div>
         </article>
       `;
@@ -749,15 +796,13 @@ const tankEl = {
 
 let tankConfig = { ...DEFAULT_TANK_CONFIG };
 let agendaToken = '';
-let agendaDaysCache = null; // { daysMap: {...}, syncedAt: '...' }
+let agendaDaysCache = null;
 let checkInDismissedThisSession = false;
 
 function loadTankAndAgenda() {
   try {
     const raw = localStorage.getItem(TANK_STORAGE_KEY);
-    if (raw) {
-      tankConfig = { ...DEFAULT_TANK_CONFIG, ...JSON.parse(raw) };
-    }
+    if (raw) tankConfig = { ...DEFAULT_TANK_CONFIG, ...JSON.parse(raw) };
   } catch {
     tankConfig = { ...DEFAULT_TANK_CONFIG };
   }
@@ -771,7 +816,6 @@ function loadTankAndAgenda() {
     agendaDaysCache = null;
   }
 
-  // Capturar conexión en 1 clic desde https://agenda-oscar.onrender.com/gasolina
   if (window.location.hash && window.location.hash.includes('agenda_token=')) {
     const hashParams = new URLSearchParams(window.location.hash.slice(1));
     const incoming = (hashParams.get('agenda_token') || '').trim();
@@ -783,7 +827,7 @@ function loadTankAndAgenda() {
         // Ignorar
       }
       history.replaceState(null, '', window.location.pathname + window.location.search);
-      return true; // indica que debemos lanzar la primera sincronización ahora
+      return true;
     }
   }
   return false;
@@ -813,21 +857,25 @@ function formatShortEsDate(date) {
 function renderTankWidget() {
   const daysMap = agendaDaysCache?.daysMap || null;
   const est = estimateTankState(tankConfig, new Date(), daysMap);
+
+  el.tabTankPill.textContent = `${est.estimatedPct}%`;
   tankEl.pctLabel.textContent = `~${est.estimatedPct} %`;
-  tankEl.litersLabel.textContent = `(${Math.round(est.estimatedLiters)} L estimados)`;
+  tankEl.litersLabel.textContent = `${Math.round(est.estimatedLiters)} L estimados`;
   tankEl.nextDate.textContent =
     est.workdaysRemaining <= 0 ? 'Hoy / Mañana' : formatShortEsDate(est.nextRefuelDate);
 
   tankEl.barFill.style.width = `${Math.max(4, Math.min(100, est.estimatedPct))}%`;
-  tankEl.barFill.className = `tank-bar-fill ${est.statusLevel}`;
+  tankEl.barFill.className = `tank-gauge-fill ${est.statusLevel}`;
 
   const rateText = est.litersPerWorkday.toFixed(1).replace('.', ',');
   tankEl.daysLeft.textContent =
     est.workdaysRemaining <= 0
-      ? `Conviene repostar ya (${rateText} L/día lab.)`
-      : `Quedan ~${est.workdaysRemaining} días laborales (${rateText} L/día)`;
+      ? `Conviene repostar ya (${rateText} L/día laboral)`
+      : `Quedan ~${est.workdaysRemaining} días laborales (${rateText} L/día a Almussafes)`;
 
-  tankEl.btnAgenda.textContent = agendaToken ? 'Sincronizar Agenda' : 'Conectar Agenda';
+  tankEl.btnAgenda.textContent = agendaToken
+    ? 'Sincronizar con Agenda Óscar'
+    : 'Conectar con Agenda Óscar';
 
   const skippedNote =
     est.skippedWeekdays.length > 0
@@ -838,14 +886,13 @@ function renderTankWidget() {
       : '';
 
   if (est.usingAgendaCalendar) {
-    setAgendaStatus('ok', `Usando días laborales de Agenda Óscar${skippedNote}`);
+    setAgendaStatus('ok', `Usando días laborales reales de Agenda Óscar${skippedNote}`);
   } else if (agendaToken) {
-    setAgendaStatus('', `Agenda conectada. Pulsa «Sincronizar Agenda» para crear el evento.${skippedNote}`);
+    setAgendaStatus('', `Agenda conectada. Pulsa el botón para crear el evento.${skippedNote}`);
   } else {
     setAgendaStatus('', `Calendario Ford Almussafes${skippedNote}. Conecta tu Agenda para poner el evento.`);
   }
 
-  // Mostrar pregunta automática cada X días o si baja del 25 %
   if (est.needsCheckIn && !checkInDismissedThisSession && tankEl.refuelForm.hidden) {
     tankEl.checkInPrompt.hidden = false;
   }
@@ -859,8 +906,8 @@ async function syncWithAgenda() {
   }
 
   tankEl.btnAgenda.disabled = true;
-  tankEl.btnAgenda.textContent = 'Sincronizando...';
-  setAgendaStatus('', 'Leyendo tus días laborales en Agenda Óscar (puede tardar ~1 min si Render estaba dormido)...');
+  tankEl.btnAgenda.textContent = 'Sincronizando…';
+  setAgendaStatus('', 'Leyendo tus días laborales en Agenda Óscar (puede tardar ~1 min si Render estaba dormido)…');
 
   try {
     const todayIso = toIsoDate(new Date());
@@ -875,7 +922,7 @@ async function syncWithAgenda() {
     const est = estimateTankState(tankConfig, new Date(), fetched.daysMap);
     renderTankWidget();
 
-    setAgendaStatus('', `Guardando «Coche: Repostar» el ${formatShortEsDate(est.nextRefuelDate)} en Agenda Óscar...`);
+    setAgendaStatus('', `Guardando «Coche: Repostar» el ${formatShortEsDate(est.nextRefuelDate)}…`);
     await upsertRefuelTaskInAgenda(agendaToken, est, tankConfig.carName);
 
     const skippedText =
@@ -890,13 +937,13 @@ async function syncWithAgenda() {
     setAgendaStatus('error', err.message || 'No se pudo sincronizar con Agenda Óscar.');
   } finally {
     tankEl.btnAgenda.disabled = false;
-    tankEl.btnAgenda.textContent = agendaToken ? 'Sincronizar Agenda' : 'Conectar Agenda';
+    tankEl.btnAgenda.textContent = agendaToken
+      ? 'Sincronizar con Agenda Óscar'
+      : 'Conectar con Agenda Óscar';
   }
 }
 
-tankEl.btnAgenda.addEventListener('click', () => {
-  syncWithAgenda();
-});
+tankEl.btnAgenda.addEventListener('click', () => syncWithAgenda());
 
 tankEl.btnCheckIn.addEventListener('click', () => {
   tankEl.refuelForm.hidden = true;
@@ -968,5 +1015,6 @@ syncControlsFromState();
 renderTankWidget();
 initStations(false);
 if (justConnectedAgenda) {
+  switchTab('tank');
   syncWithAgenda();
 }
