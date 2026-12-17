@@ -134,7 +134,7 @@ export async function loadStations(forceRefresh = false) {
     if (
       cached &&
       Array.isArray(cached.stations) &&
-      cached.stations.length > 0 &&
+      cached.stations.length >= 100 &&
       Date.now() - cached.savedAt < CACHE_TTL_MS
     ) {
       return {
@@ -181,7 +181,7 @@ export async function loadStations(forceRefresh = false) {
   const stations = snapshot.stations || [];
   const updatedAt = snapshot.updatedAt || 'Respaldo local';
 
-  if (stations.length > 0) {
+  if (stations.length >= 100 && snapshot.source !== 'demo') {
     await writeCache({ stations, updatedAt, savedAt: Date.now() });
   }
   return {

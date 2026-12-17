@@ -37,6 +37,7 @@ const STORAGE_KEY = 'ruta_gasolina_prefs_v2';
 const TANK_STORAGE_KEY = 'ruta_gasolina_tank_v1';
 const AGENDA_TOKEN_KEY = 'ruta_gasolina_agenda_token_v1';
 const AGENDA_DAYS_CACHE_KEY = 'ruta_gasolina_agenda_days_v1';
+const MAX_DISPLAY_RESULTS = 5;
 
 const state = {
   stations: [],
@@ -525,7 +526,7 @@ async function runSearch() {
       maxDetourKm: state.maxDetourKm,
       liters: state.liters,
       consumptionL100: state.consumptionL100,
-      maxCandidates: 10,
+      maxCandidates: 12,
     });
 
     if (candidates.length === 0) {
@@ -581,7 +582,7 @@ function recomputeRankingAndRender() {
   );
 
   const { ranked, summary } = rankEvaluatedStations(evaluated);
-  state.ranked = ranked;
+  state.ranked = ranked.slice(0, MAX_DISPLAY_RESULTS);
   state.summary = summary;
 
   if (!state.selectedStationId || !ranked.some((s) => s.id === state.selectedStationId)) {
@@ -679,7 +680,8 @@ function renderResults() {
     </div>
   `;
 
-  el.resultsCount.textContent = `${state.summary.withinLimitCount} en tiempo · ${state.ranked.length} total`;
+  const topWithinLimit = state.ranked.filter((s) => !s.exceedsMaxTime).length;
+  el.resultsCount.textContent = `Top ${state.ranked.length} (${topWithinLimit} en tiempo) · ${state.summary.evaluatedCount} evaluadas`;
 
   el.stationList.innerHTML = state.ranked
     .map((st) => {
