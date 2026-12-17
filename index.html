@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RutaGasolina — Mejor gasolinera real en tu trayecto A → B</title>
+    <meta
+      name="description"
+      content="Calcula la mejor gasolinera en tu ruta A → B en España combinando precios oficiales MITECO, combustible gastado en el desvío y tiempo real con tráfico."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Cpath d='M9 24V9a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15M19 13h2a2 2 0 0 1 2 2v4a1.5 1.5 0 0 0 3 0v-6.5L23 9M7 24h14' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <link rel="stylesheet" href="./css/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Planificador de repostaje en ruta">
+        <header class="app-header">
+          <div class="brand-block">
+            <div class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 22V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17" />
+                <path d="M15 10h2a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L19 5" />
+                <path d="M2 22h14" />
+                <rect x="6" y="7" width="6" height="5" rx="1" />
+              </svg>
+            </div>
+            <div>
+              <h1>RutaGasolina</h1>
+              <p class="subtitle">Precio MITECO + desvío + tráfico real</p>
+            </div>
+          </div>
+
+          <div class="header-actions">
+            <button
+              id="btn-refresh-prices"
+              class="icon-btn"
+              type="button"
+              title="Actualizar precios MITECO"
+              aria-label="Actualizar precios MITECO"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+            </button>
+            <button
+              id="btn-open-settings"
+              class="icon-btn"
+              type="button"
+              title="Ajustes de tráfico en vivo (TomTom)"
+              aria-label="Ajustes de tráfico en vivo"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="status-strip" id="data-status" role="status" aria-live="polite">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="status-text">Cargando precios de gasolineras...</span>
+        </div>
+
+        <form id="route-form" class="route-card" autocomplete="off">
+          <div class="route-inputs-grid">
+            <div class="field-group">
+              <label for="input-origin" class="sr-only">Punto A (Origen)</label>
+              <div class="input-with-prefix">
+                <span class="point-badge point-a">A</span>
+                <input
+                  id="input-origin"
+                  type="text"
+                  placeholder="Origen (ej. Valencia, Calle Colón...)"
+                  required
+                />
+                <button
+                  id="btn-my-location"
+                  type="button"
+                  class="inline-icon-btn"
+                  title="Usar mi ubicación actual"
+                  aria-label="Usar mi ubicación actual"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                  </svg>
+                </button>
+              </div>
+              <ul id="suggestions-origin" class="suggestions-list" role="listbox" hidden></ul>
+            </div>
+
+            <button
+              id="btn-swap"
+              type="button"
+              class="swap-btn"
+              title="Intercambiar origen y destino"
+              aria-label="Intercambiar origen y destino"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M7 16V4m0 0-3 3m3-3 3 3M17 8v12m0 0 3-3m-3 3-3-3" />
+              </svg>
+            </button>
+
+            <div class="field-group">
+              <label for="input-destination" class="sr-only">Punto B (Destino)</label>
+              <div class="input-with-prefix">
+                <span class="point-badge point-b">B</span>
+                <input
+                  id="input-destination"
+                  type="text"
+                  placeholder="Destino (ej. Alicante, Aeropuerto...)"
+                  required
+                />
+              </div>
+              <ul id="suggestions-destination" class="suggestions-list" role="listbox" hidden></ul>
+            </div>
+          </div>
+
+          <div class="fuel-selector" role="radiogroup" aria-label="Tipo de combustible">
+            <button type="button" class="fuel-chip active" data-fuel="g95">Gasolina 95</button>
+            <button type="button" class="fuel-chip" data-fuel="g98">98</button>
+            <button type="button" class="fuel-chip" data-fuel="diesel">Diésel</button>
+            <button type="button" class="fuel-chip" data-fuel="dieselPlus">Diésel+</button>
+            <button type="button" class="fuel-chip" data-fuel="glp">GLP</button>
+          </div>
+
+          <details class="params-drawer" open>
+            <summary>
+              <span>Parámetros de tu coche y tiempo</span>
+              <span class="params-summary-pill" id="params-summary">45 L · 6,5 L/100 · 12 €/h</span>
+            </summary>
+
+            <div class="sliders-grid">
+              <div class="slider-row">
+                <div class="slider-header">
+                  <label for="slider-liters">Litros a repostar</label>
+                  <strong class="mono-val" id="val-liters">45 L</strong>
+                </div>
+                <input id="slider-liters" type="range" min="10" max="80" step="5" value="45" />
+              </div>
+
+              <div class="slider-row">
+                <div class="slider-header">
+                  <label for="slider-consumption">Consumo de tu coche</label>
+                  <strong class="mono-val" id="val-consumption">6,5 L/100 km</strong>
+                </div>
+                <input id="slider-consumption" type="range" min="3.5" max="15" step="0.5" value="6.5" />
+              </div>
+
+              <div class="slider-row">
+                <div class="slider-header">
+                  <label for="slider-time-value">Cuánto vale tu tiempo</label>
+                  <strong class="mono-val" id="val-time-value">12 €/h</strong>
+                </div>
+                <input id="slider-time-value" type="range" min="0" max="40" step="2" value="12" />
+                <p class="slider-hint">0 €/h = solo precio y desvío · 20+ €/h = prioriza no perder tiempo en atascos</p>
+              </div>
+
+              <div class="inline-selects">
+                <div class="mini-field">
+                  <label for="select-traffic">Tráfico</label>
+                  <select id="select-traffic">
+                    <option value="auto">Automático (hora actual)</option>
+                    <option value="fluido">Fluido</option>
+                    <option value="moderado">Moderado</option>
+                    <option value="atasco">Atasco intenso</option>
+                  </select>
+                </div>
+
+                <div class="mini-field">
+                  <label for="select-corridor">Desvío máx.</label>
+                  <select id="select-corridor">
+                    <option value="3">3 km</option>
+                    <option value="6" selected>6 km</option>
+                    <option value="10">10 km</option>
+                    <option value="15">15 km</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <button id="btn-calculate" type="submit" class="primary-btn">
+            <span id="btn-calculate-text">Calcular mejor gasolinera</span>
+          </button>
+        </form>
+
+        <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+        <section id="results-section" class="results-section" aria-label="Resultados" hidden>
+          <div id="route-meta-bar" class="route-meta-bar"></div>
+
+          <div id="winner-banner" class="winner-banner"></div>
+
+          <div class="results-header">
+            <h2>Ranking por coste total real</h2>
+            <span id="results-count" class="results-count"></span>
+          </div>
+
+          <div id="station-list" class="station-list"></div>
+        </section>
+
+        <section id="empty-state" class="empty-state">
+          <p class="empty-title">¿Te compensa desviarte por 4 céntimos menos?</p>
+          <p class="empty-desc">
+            Introduce tu punto <strong>A</strong> y tu punto <strong>B</strong>. Buscamos todas las
+            gasolineras cerca del trayecto, calculamos el desvío real por carretera, la gasolina que
+            quemas en ir y volver, y el tiempo extra con tráfico.
+          </p>
+          <div class="quick-examples">
+            <span class="examples-label">Prueba rápida:</span>
+            <button type="button" class="example-chip" data-a="Valencia" data-b="Alicante">
+              Valencia → Alicante
+            </button>
+            <button type="button" class="example-chip" data-a="Madrid" data-b="Toledo">
+              Madrid → Toledo
+            </button>
+            <button type="button" class="example-chip" data-a="Barcelona" data-b="Tarragona">
+              Barcelona → Tarragona
+            </button>
+          </div>
+        </section>
+      </aside>
+
+      <main class="map-pane" aria-label="Mapa de ruta y gasolineras">
+        <div id="map"></div>
+        <div class="map-legend" id="map-legend" hidden>
+          <div class="legend-item">
+            <span class="legend-line legend-direct"></span>
+            <span>Ruta directa</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-line legend-via"></span>
+            <span>Ruta con parada</span>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- Modal de ajustes para tráfico real en vivo con TomTom -->
+    <dialog id="settings-dialog" class="settings-dialog">
+      <form method="dialog" class="dialog-inner">
+        <div class="dialog-header">
+          <h3>Tráfico en tiempo real (opcional)</h3>
+          <button type="button" id="btn-close-settings" class="icon-btn" aria-label="Cerrar">✕</button>
+        </div>
+        <p class="dialog-copy">
+          Por defecto la app calcula rutas reales con <strong>OSRM</strong> y estima congestión según
+          la franja horaria y el tipo de vía del desvío.
+        </p>
+        <p class="dialog-copy">
+          Si quieres <strong>atascos en tiempo real minuto a minuto</strong>, puedes añadir una clave
+          gratuita de <strong>TomTom Routing API</strong> (2.500 peticiones/día gratis). Se guarda solo
+          en tu navegador.
+        </p>
+        <label class="dialog-label" for="input-tomtom-key">API Key de TomTom (opcional)</label>
+        <input
+          id="input-tomtom-key"
+          type="password"
+          placeholder="Pega tu clave de TomTom o déjalo vacío"
+          autocomplete="off"
+        />
+        <div class="dialog-actions">
+          <button type="button" id="btn-clear-tomtom" class="secondary-btn">Borrar clave</button>
+          <button type="button" id="btn-save-tomtom" class="primary-btn">Guardar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "source": "demo",
+  "updatedAt": "Respaldo inicial (actualiza desde MITECO en tu navegador)",
+  "stations": [
+    {"id":"vlc-1","brand":"PLENOIL","address":"AVDA. AUSIAS MARCH, 120","municipality":"VALENCIA","province":"VALENCIA","schedule":"L-D: 24H","margin":"D","lat":39.4412,"lon":-0.3712,"prices":{"g95":1.389,"diesel":1.359}},
+    {"id":"vlc-2","brand":"BALLENOIL","address":"POL. IND. MASIA DEL JUEZ","municipality":"TORRENT","province":"VALENCIA","schedule":"L-D: 24H","margin":"N","lat":39.4235,"lon":-0.4498,"prices":{"g95":1.369,"diesel":1.339}},
+    {"id":"vlc-3","brand":"REPSOL","address":"AUTOVIA V-31 KM 5","municipality":"SILLA","province":"VALENCIA","schedule":"L-D: 24H","margin":"D","lat":39.3658,"lon":-0.4056,"prices":{"g95":1.499,"g98":1.659,"diesel":1.479,"dieselPlus":1.569}},
+    {"id":"vlc-4","brand":"PETROPRIX","address":"AVDA. ALICANTE, 45","municipality":"SUECA","province":"VALENCIA","schedule":"L-D: 24H","margin":"D","lat":39.2051,"lon":-0.3125,"prices":{"g95":1.379,"diesel":1.349}},
+    {"id":"vlc-5","brand":"GM OIL","address":"CTRA. N-332 KM 238","municipality":"GANDIA","province":"VALENCIA","schedule":"L-D: 06:00-23:00","margin":"D","lat":38.9712,"lon":-0.1815,"prices":{"g95":1.365,"diesel":1.335}},
+    {"id":"vlc-6","brand":"CEPSA","address":"AP-7 AREA DE SERVICIO LA SAFOR","municipality":"XERESA","province":"VALENCIA","schedule":"L-D: 24H","margin":"D","lat":39.0124,"lon":-0.2192,"prices":{"g95":1.569,"g98":1.719,"diesel":1.549,"dieselPlus":1.639}},
+    {"id":"vlc-7","brand":"PLENOIL","address":"CTRA. CV-40 KM 12","municipality":"ONTINYENT","province":"VALENCIA","schedule":"L-D: 24H","margin":"D","lat":38.8211,"lon":-0.6088,"prices":{"g95":1.385,"diesel":1.355}},
+    {"id":"alc-1","brand":"BALLENOIL","address":"AVDA. ELCHE, 140","municipality":"ALICANTE","province":"ALICANTE","schedule":"L-D: 24H","margin":"D","lat":38.3292,"lon":-0.5112,"prices":{"g95":1.379,"diesel":1.345}},
+    {"id":"alc-2","brand":"BP","address":"A-70 KM 15","municipality":"SAN VICENTE DEL RASPEIG","province":"ALICANTE","schedule":"L-D: 24H","margin":"D","lat":38.3872,"lon":-0.5174,"prices":{"g95":1.479,"g98":1.639,"diesel":1.459,"glp":0.929}},
+    {"id":"alc-3","brand":"PLENOIL","address":"POL. IND. CANASTELL","municipality":"SAN VICENTE DEL RASPEIG","province":"ALICANTE","schedule":"L-D: 24H","margin":"N","lat":38.4048,"lon":-0.5389,"prices":{"g95":1.359,"diesel":1.329}},
+    {"id":"mad-1","brand":"PLENOIL","address":"AVDA. DE ANDALUCIA, 88","municipality":"MADRID","province":"MADRID","schedule":"L-D: 24H","margin":"D","lat":40.3542,"lon":-3.6941,"prices":{"g95":1.399,"diesel":1.369}},
+    {"id":"mad-2","brand":"BALLENOIL","address":"A-42 KM 14","municipality":"GETAFE","province":"MADRID","schedule":"L-D: 24H","margin":"D","lat":40.2965,"lon":-3.7418,"prices":{"g95":1.379,"diesel":1.349}},
+    {"id":"mad-3","brand":"REPSOL","address":"A-42 KM 24","municipality":"PARLA","province":"MADRID","schedule":"L-D: 24H","margin":"D","lat":40.2281,"lon":-3.7652,"prices":{"g95":1.519,"g98":1.679,"diesel":1.489,"glp":0.949}},
+    {"id":"mad-4","brand":"PETROPRIX","address":"POL. IND. EL SEÑORIO","municipality":"ILLESCAS","province":"TOLEDO","schedule":"L-D: 24H","margin":"N","lat":40.1258,"lon":-3.8412,"prices":{"g95":1.359,"diesel":1.325}},
+    {"id":"mad-5","brand":"CEPSA","address":"A-42 KM 64","municipality":"OLIAS DEL REY","province":"TOLEDO","schedule":"L-D: 24H","margin":"D","lat":39.9412,"lon":-3.9891,"prices":{"g95":1.479,"g98":1.639,"diesel":1.449}},
+    {"id":"bcn-1","brand":"BONAREA","address":"POL. IND. ZONA FRANCA","municipality":"BARCELONA","province":"BARCELONA","schedule":"L-D: 24H","margin":"N","lat":41.3412,"lon":2.1298,"prices":{"g95":1.369,"g98":1.519,"diesel":1.339}},
+    {"id":"bcn-2","brand":"PETROPRIX","address":"C-31 KM 185","municipality":"VILADECANS","province":"BARCELONA","schedule":"L-D: 24H","margin":"D","lat":41.3095,"lon":2.0215,"prices":{"g95":1.389,"diesel":1.359}},
+    {"id":"bcn-3","brand":"REPSOL","address":"AP-7 AREA EL PENEDES","municipality":"BANYERES DEL PENEDES","province":"TARRAGONA","schedule":"L-D: 24H","margin":"D","lat":41.2689,"lon":1.5794,"prices":{"g95":1.559,"g98":1.719,"diesel":1.529}},
+    {"id":"bcn-4","brand":"BONAREA","address":"N-340 KM 1188","municipality":"EL VENDRELL","province":"TARRAGONA","schedule":"L-D: 24H","margin":"D","lat":41.2194,"lon":1.5318,"prices":{"g95":1.355,"diesel":1.325}},
+    {"id":"bcn-5","brand":"PLENOIL","address":"AVDA. ROMA, 30","municipality":"TARRAGONA","province":"TARRAGONA","schedule":"L-D: 24H","margin":"D","lat":41.1195,"lon":1.2412,"prices":{"g95":1.379,"diesel":1.349}}
+  ]
+}

@@ -1,0 +1,714 @@
+/**
+ * Controlador principal de RutaGasolina.
+ * Conecta el formulario A -> B, el autocompletado, los sliders reactivos,
+ * la capa de APIs (MITECO + OSRM/TomTom) y el mapa Leaflet.
+ */
+
+import {
+  fetchRoute,
+  geocodeSpain,
+  loadStations,
+  mapWithConcurrency,
+  reverseGeocode,
+} from './api.js';
+import { RouteMap } from './map.js';
+import {
+  FUEL_TYPES,
+  evaluateStation,
+  rankEvaluatedStations,
+  selectCorridorCandidates,
+} from './optimizer.js';
+
+const STORAGE_KEY = 'ruta_gasolina_prefs_v1';
+
+const state = {
+  stations: [],
+  stationsUpdatedAt: '',
+  stationsSource: '',
+  origin: null, // { lat, lon, shortLabel, label }
+  destination: null,
+  fuelType: 'g95',
+  liters: 45,
+  consumptionL100: 6.5,
+  timeValueEurPerHour: 12,
+  trafficMode: 'auto',
+  maxDetourKm: 6,
+  tomtomKey: '',
+  // Última búsqueda evaluada (para recalcular al instante al mover sliders)
+  lastBaseRoute: null,
+  lastViaCandidates: [], // [{ station, viaRoute }]
+  ranked: [],
+  summary: null,
+  selectedStationId: null,
+};
+
+// --- DOM Elements ---
+const el = {
+  statusDot: document.getElementById('status-dot'),
+  statusText: document.getElementById('status-text'),
+  btnRefreshPrices: document.getElementById('btn-refresh-prices'),
+  btnOpenSettings: document.getElementById('btn-open-settings'),
+  settingsDialog: document.getElementById('settings-dialog'),
+  btnCloseSettings: document.getElementById('btn-close-settings'),
+  inputTomtomKey: document.getElementById('input-tomtom-key'),
+  btnSaveTomtom: document.getElementById('btn-save-tomtom'),
+  btnClearTomtom: document.getElementById('btn-clear-tomtom'),
+
+  form: document.getElementById('route-form'),
+  inputOrigin: document.getElementById('input-origin'),
+  inputDestination: document.getElementById('input-destination'),
+  suggestionsOrigin: document.getElementById('suggestions-origin'),
+  suggestionsDestination: document.getElementById('suggestions-destination'),
+  btnMyLocation: document.getElementById('btn-my-location'),
+  btnSwap: document.getElementById('btn-swap'),
+  fuelChips: document.querySelectorAll('.fuel-chip'),
+
+  sliderLiters: document.getElementById('slider-liters'),
+  sliderConsumption: document.getElementById('slider-consumption'),
+  sliderTimeValue: document.getElementById('slider-time-value'),
+  valLiters: document.getElementById('val-liters'),
+  valConsumption: document.getElementById('val-consumption'),
+  valTimeValue: document.getElementById('val-time-value'),
+  paramsSummary: document.getElementById('params-summary'),
+  selectTraffic: document.getElementById('select-traffic'),
+  selectCorridor: document.getElementById('select-corridor'),
+
+  btnCalculate: document.getElementById('btn-calculate'),
+  btnCalculateText: document.getElementById('btn-calculate-text'),
+  errorBanner: document.getElementById('error-banner'),
+  emptyState: document.getElementById('empty-state'),
+  resultsSection: document.getElementById('results-section'),
+  routeMetaBar: document.getElementById('route-meta-bar'),
+  winnerBanner: document.getElementById('winner-banner'),
+  resultsCount: document.getElementById('results-count'),
+  stationList: document.getElementById('station-list'),
+  mapLegend: document.getElementById('map-legend'),
+  exampleChips: document.querySelectorAll('.example-chip'),
+};
+
+const routeMap = new RouteMap('map', (stationId) => {
+  selectStation(stationId, true);
+});
+
+// --- Preferencias ---
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved.fuelType && FUEL_TYPES[saved.fuelType]) state.fuelType = saved.fuelType;
+    if (typeof saved.liters === 'number') state.liters = saved.liters;
+    if (typeof saved.consumptionL100 === 'number') state.consumptionL100 = saved.consumptionL100;
+    if (typeof saved.timeValueEurPerHour === 'number') {
+      state.timeValueEurPerHour = saved.timeValueEurPerHour;
+    }
+    if (saved.trafficMode) state.trafficMode = saved.trafficMode;
+    if (typeof saved.maxDetourKm === 'number') state.maxDetourKm = saved.maxDetourKm;
+    if (typeof saved.tomtomKey === 'string') state.tomtomKey = saved.tomtomKey;
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        fuelType: state.fuelType,
+        liters: state.liters,
+        consumptionL100: state.consumptionL100,
+        timeValueEurPerHour: state.timeValueEurPerHour,
+        trafficMode: state.trafficMode,
+        maxDetourKm: state.maxDetourKm,
+        tomtomKey: state.tomtomKey,
+      })
+    );
+  } catch {
+    // Ignorar
+  }
+}
+
+function syncControlsFromState() {
+  el.sliderLiters.value = String(state.liters);
+  el.sliderConsumption.value = String(state.consumptionL100);
+  el.sliderTimeValue.value = String(state.timeValueEurPerHour);
+  el.selectTraffic.value = state.trafficMode;
+  el.selectCorridor.value = String(state.maxDetourKm);
+  el.inputTomtomKey.value = state.tomtomKey;
+
+  el.fuelChips.forEach((chip) => {
+    chip.classList.toggle('active', chip.dataset.fuel === state.fuelType);
+  });
+
+  updateSliderLabels();
+}
+
+function updateSliderLabels() {
+  el.valLiters.textContent = `${state.liters} L`;
+  el.valConsumption.textContent = `${state.consumptionL100.toFixed(1).replace('.', ',')} L/100 km`;
+  el.valTimeValue.textContent = `${state.timeValueEurPerHour} €/h`;
+  el.paramsSummary.textContent = `${state.liters} L · ${state.consumptionL100
+    .toFixed(1)
+    .replace('.', ',')} L/100 · ${state.timeValueEurPerHour} €/h`;
+}
+
+// --- Carga de precios MITECO ---
+function setStatus(kind, text) {
+  el.statusDot.className = `status-dot ${kind}`;
+  el.statusText.textContent = text;
+}
+
+async function initStations(forceRefresh = false) {
+  el.btnRefreshPrices.classList.add('is-spinning');
+  setStatus('', forceRefresh ? 'Actualizando precios desde MITECO...' : 'Cargando precios MITECO...');
+
+  try {
+    const res = await loadStations(forceRefresh);
+    state.stations = res.stations;
+    state.stationsUpdatedAt = res.updatedAt;
+    state.stationsSource = res.source;
+
+    const trafficTag = state.tomtomKey ? ' · Tráfico TomTom activo' : '';
+    if (res.source === 'miteco-live') {
+      setStatus(
+        'ok',
+        `MITECO en directo (${res.stations.length.toLocaleString('es-ES')} estaciones · ${res.updatedAt})${trafficTag}`
+      );
+    } else if (res.source === 'miteco-cache') {
+      setStatus(
+        'ok',
+        `Precios MITECO (${res.stations.length.toLocaleString('es-ES')} estaciones · ${res.updatedAt})${trafficTag}`
+      );
+    } else if (res.source === 'github-snapshot') {
+      setStatus(
+        'ok',
+        `MITECO sincronizado (${res.stations.length.toLocaleString('es-ES')} estaciones · ${res.updatedAt})${trafficTag}`
+      );
+    } else {
+      setStatus(
+        'warn',
+        `Modo respaldo (${res.stations.length} estaciones). Pulsa actualizar cuando MITECO responda.${trafficTag}`
+      );
+    }
+  } catch (err) {
+    setStatus('error', err.message || 'No se pudieron cargar los precios.');
+  } finally {
+    el.btnRefreshPrices.classList.remove('is-spinning');
+  }
+}
+
+// --- Autocompletado de direcciones ---
+function setupAutocomplete(inputEl, listEl, onPick) {
+  let timer = null;
+
+  inputEl.addEventListener('input', () => {
+    onPick(null); // invalidamos coordenada previa hasta seleccionar o geocodificar al enviar
+    clearTimeout(timer);
+    const q = inputEl.value.trim();
+    if (q.length < 3) {
+      listEl.hidden = true;
+      listEl.innerHTML = '';
+      return;
+    }
+
+    timer = setTimeout(async () => {
+      try {
+        const items = await geocodeSpain(q);
+        if (!items.length) {
+          listEl.hidden = true;
+          return;
+        }
+        listEl.innerHTML = '';
+        for (const item of items) {
+          const li = document.createElement('li');
+          li.textContent = item.shortLabel;
+          li.tabIndex = 0;
+          li.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            inputEl.value = item.shortLabel;
+            onPick(item);
+            listEl.hidden = true;
+          });
+          listEl.appendChild(li);
+        }
+        listEl.hidden = false;
+      } catch {
+        listEl.hidden = true;
+      }
+    }, 320);
+  });
+
+  inputEl.addEventListener('blur', () => {
+    setTimeout(() => {
+      listEl.hidden = true;
+    }, 160);
+  });
+}
+
+setupAutocomplete(el.inputOrigin, el.suggestionsOrigin, (place) => {
+  state.origin = place;
+});
+setupAutocomplete(el.inputDestination, el.suggestionsDestination, (place) => {
+  state.destination = place;
+});
+
+// --- Geolocalización ---
+el.btnMyLocation.addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    showError('Tu navegador no soporta geolocalización.');
+    return;
+  }
+  el.inputOrigin.value = 'Obteniendo ubicación...';
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      const { latitude: lat, longitude: lon } = pos.coords;
+      const shortLabel = await reverseGeocode(lat, lon);
+      state.origin = { lat, lon, shortLabel, label: shortLabel };
+      el.inputOrigin.value = shortLabel;
+    },
+    () => {
+      el.inputOrigin.value = '';
+      showError('No se pudo obtener tu ubicación. Escribe el origen manualmente.');
+    },
+    { enableHighAccuracy: true, timeout: 8000 }
+  );
+});
+
+// --- Intercambiar A <-> B ---
+el.btnSwap.addEventListener('click', () => {
+  const tmpPlace = state.origin;
+  state.origin = state.destination;
+  state.destination = tmpPlace;
+
+  const tmpText = el.inputOrigin.value;
+  el.inputOrigin.value = el.inputDestination.value;
+  el.inputDestination.value = tmpText;
+});
+
+// --- Selección de combustible ---
+el.fuelChips.forEach((chip) => {
+  chip.addEventListener('click', () => {
+    state.fuelType = chip.dataset.fuel;
+    el.fuelChips.forEach((c) => c.classList.toggle('active', c === chip));
+    savePrefs();
+    if (state.origin && state.destination && state.lastBaseRoute) {
+      runSearch();
+    }
+  });
+});
+
+// --- Sliders reactivos (recalculan el ranking al instante sin repetir peticiones HTTP) ---
+function handleParamChange() {
+  state.liters = Number(el.sliderLiters.value);
+  state.consumptionL100 = Number(el.sliderConsumption.value);
+  state.timeValueEurPerHour = Number(el.sliderTimeValue.value);
+  state.trafficMode = el.selectTraffic.value;
+  updateSliderLabels();
+  savePrefs();
+
+  if (state.lastBaseRoute && state.lastViaCandidates.length > 0) {
+    recomputeRankingAndRender();
+  }
+}
+
+el.sliderLiters.addEventListener('input', handleParamChange);
+el.sliderConsumption.addEventListener('input', handleParamChange);
+el.sliderTimeValue.addEventListener('input', handleParamChange);
+el.selectTraffic.addEventListener('change', handleParamChange);
+el.selectCorridor.addEventListener('change', () => {
+  state.maxDetourKm = Number(el.selectCorridor.value);
+  savePrefs();
+  if (state.origin && state.destination && state.lastBaseRoute) {
+    runSearch();
+  }
+});
+
+// --- Botones de ejemplo rápido ---
+el.exampleChips.forEach((chip) => {
+  chip.addEventListener('click', () => {
+    el.inputOrigin.value = chip.dataset.a;
+    el.inputDestination.value = chip.dataset.b;
+    state.origin = null;
+    state.destination = null;
+    runSearch();
+  });
+});
+
+// --- Refresco y ajustes ---
+el.btnRefreshPrices.addEventListener('click', () => initStations(true));
+el.btnOpenSettings.addEventListener('click', () => el.settingsDialog.showModal());
+el.btnCloseSettings.addEventListener('click', () => el.settingsDialog.close());
+el.btnSaveTomtom.addEventListener('click', () => {
+  state.tomtomKey = el.inputTomtomKey.value.trim();
+  savePrefs();
+  el.settingsDialog.close();
+  initStations(false);
+  if (state.origin && state.destination && state.lastBaseRoute) {
+    runSearch();
+  }
+});
+el.btnClearTomtom.addEventListener('click', () => {
+  state.tomtomKey = '';
+  el.inputTomtomKey.value = '';
+  savePrefs();
+  el.settingsDialog.close();
+  initStations(false);
+});
+
+// --- Búsqueda principal ---
+el.form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  runSearch();
+});
+
+function showError(msg) {
+  el.errorBanner.textContent = msg;
+  el.errorBanner.hidden = false;
+}
+
+function clearError() {
+  el.errorBanner.hidden = true;
+  el.errorBanner.textContent = '';
+}
+
+function setLoading(loading, text = 'Calcular mejor gasolinera') {
+  el.btnCalculate.disabled = loading;
+  el.btnCalculateText.textContent = text;
+}
+
+async function resolveEndpoint(currentPlace, inputText, label) {
+  if (currentPlace && currentPlace.shortLabel === inputText.trim()) {
+    return currentPlace;
+  }
+  const results = await geocodeSpain(inputText);
+  if (!results.length) {
+    throw new Error(`No hemos encontrado "${inputText}" (${label}) en España.`);
+  }
+  return results[0];
+}
+
+async function runSearch() {
+  clearError();
+  const originText = el.inputOrigin.value.trim();
+  const destText = el.inputDestination.value.trim();
+
+  if (!originText || !destText) {
+    showError('Introduce un origen (A) y un destino (B).');
+    return;
+  }
+
+  if (state.stations.length === 0) {
+    setLoading(true, 'Cargando precios de gasolineras...');
+    await initStations(false);
+    if (state.stations.length === 0) {
+      setLoading(false);
+      showError('No hay datos de gasolineras cargados. Pulsa el botón de actualizar.');
+      return;
+    }
+  }
+
+  try {
+    setLoading(true, 'Localizando origen y destino...');
+    const [origin, destination] = await Promise.all([
+      resolveEndpoint(state.origin, originText, 'Origen'),
+      resolveEndpoint(state.destination, destText, 'Destino'),
+    ]);
+    state.origin = origin;
+    state.destination = destination;
+    el.inputOrigin.value = origin.shortLabel;
+    el.inputDestination.value = destination.shortLabel;
+
+    setLoading(true, 'Calculando ruta directa A → B...');
+    const baseRoute = await fetchRoute(
+      [
+        [origin.lat, origin.lon],
+        [destination.lat, destination.lon],
+      ],
+      { tomtomKey: state.tomtomKey, withGeometry: true }
+    );
+
+    setLoading(true, 'Buscando gasolineras en el corredor...');
+    const candidates = selectCorridorCandidates(state.stations, baseRoute.geometry, {
+      fuelType: state.fuelType,
+      maxDetourKm: state.maxDetourKm,
+      liters: state.liters,
+      consumptionL100: state.consumptionL100,
+      timeValueEurPerHour: state.timeValueEurPerHour,
+      maxCandidates: 10,
+    });
+
+    if (candidates.length === 0) {
+      throw new Error(
+        `No hay gasolineras con ${FUEL_TYPES[state.fuelType].label} a menos de ${state.maxDetourKm} km de esta ruta. Prueba a ampliar el desvío máximo.`
+      );
+    }
+
+    setLoading(true, `Calculando desvío real y tráfico (${candidates.length} candidatas)...`);
+    const viaResults = await mapWithConcurrency(candidates, 3, async (st) => {
+      try {
+        const viaRoute = await fetchRoute(
+          [
+            [origin.lat, origin.lon],
+            [st.lat, st.lon],
+            [destination.lat, destination.lon],
+          ],
+          { tomtomKey: state.tomtomKey, withGeometry: true }
+        );
+        return { station: st, viaRoute };
+      } catch {
+        return null;
+      }
+    });
+
+    const validVia = viaResults.filter(Boolean);
+    if (validVia.length === 0) {
+      throw new Error('No se pudo calcular el desvío por carretera para las gasolineras.');
+    }
+
+    state.lastBaseRoute = baseRoute;
+    state.lastViaCandidates = validVia;
+    state.selectedStationId = null;
+
+    recomputeRankingAndRender();
+  } catch (err) {
+    showError(err.message || 'Ha ocurrido un error al calcular la ruta.');
+  } finally {
+    setLoading(false);
+  }
+}
+
+function recomputeRankingAndRender() {
+  const now = new Date();
+  const evaluated = state.lastViaCandidates.map(({ station, viaRoute }) =>
+    evaluateStation(station, state.lastBaseRoute, viaRoute, {
+      liters: state.liters,
+      consumptionL100: state.consumptionL100,
+      timeValueEurPerHour: state.timeValueEurPerHour,
+      trafficMode: state.trafficMode,
+      now,
+    })
+  );
+
+  const { ranked, summary } = rankEvaluatedStations(evaluated);
+  state.ranked = ranked;
+  state.summary = summary;
+
+  if (!state.selectedStationId || !ranked.some((s) => s.id === state.selectedStationId)) {
+    state.selectedStationId = ranked[0]?.id || null;
+  }
+
+  renderResults();
+}
+
+function buildGoogleMapsUrl(station) {
+  const origin = `${state.origin.lat},${state.origin.lon}`;
+  const dest = `${state.destination.lat},${state.destination.lon}`;
+  const wp = `${station.lat},${station.lon}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(
+    origin
+  )}&waypoints=${encodeURIComponent(wp)}&destination=${encodeURIComponent(
+    dest
+  )}&travelmode=driving`;
+}
+
+function buildWazeUrl(station) {
+  return `https://waze.com/ul?ll=${station.lat},${station.lon}&navigate=yes`;
+}
+
+function formatEur(n) {
+  return `${n.toFixed(2).replace('.', ',')} €`;
+}
+
+function formatPrice(n) {
+  return `${n.toFixed(3).replace('.', ',')} €/L`;
+}
+
+function formatMin(min) {
+  const rounded = Math.round(min);
+  if (rounded < 60) return `${rounded} min`;
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  return `${h} h ${m} min`;
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderResults() {
+  el.emptyState.hidden = true;
+  el.resultsSection.hidden = false;
+  el.mapLegend.hidden = false;
+
+  const base = state.lastBaseRoute;
+  const winner = state.ranked[0];
+  const selected =
+    state.ranked.find((s) => s.id === state.selectedStationId) || winner;
+
+  const trafficBadge = base.isLiveTraffic
+    ? 'Tráfico en vivo (TomTom)'
+    : `Tráfico estimado (${winner.trafficLabel})`;
+
+  el.routeMetaBar.innerHTML = `
+    <span>Ruta directa: <strong>${base.distanceKm.toFixed(1).replace('.', ',')} km</strong> · <strong>${formatMin(
+    base.durationMin
+  )}</strong></span>
+    <span>${escapeHtml(trafficBadge)}</span>
+  `;
+
+  const savingsText =
+    state.summary.savingsVsAvgEur >= 0.1
+      ? `Ahorras ${formatEur(state.summary.savingsVsAvgEur)}`
+      : 'Mejor equilibrio';
+
+  el.winnerBanner.innerHTML = `
+    <div class="winner-top">
+      <div>
+        <div class="winner-kicker">Mejor parada en ruta · ${escapeHtml(
+          FUEL_TYPES[state.fuelType].short
+        )}</div>
+        <h3 class="winner-title">${escapeHtml(selected.brand)} · ${formatPrice(
+    selected.price
+  )}</h3>
+      </div>
+      <span class="winner-savings">${savingsText}</span>
+    </div>
+    <p class="winner-reason">${escapeHtml(state.summary.reason)}</p>
+    <div class="nav-actions">
+      <a class="nav-btn nav-btn-primary" href="${buildGoogleMapsUrl(
+        selected
+      )}" target="_blank" rel="noopener noreferrer">
+        Abrir ruta A → Parada → B en Google Maps
+      </a>
+      <a class="nav-btn nav-btn-secondary" href="${buildWazeUrl(
+        selected
+      )}" target="_blank" rel="noopener noreferrer">
+        Waze
+      </a>
+    </div>
+  `;
+
+  el.resultsCount.textContent = `${state.ranked.length} evaluadas`;
+
+  el.stationList.innerHTML = state.ranked
+    .map((st) => {
+      const isSelected = st.id === selected.id;
+      const isWinner = st.rank === 1;
+      const diffLabel = isWinner
+        ? 'Mejor opción real'
+        : `+${formatEur(st.diffFromWinnerEur)} vs #1`;
+
+      const cheapestBadge =
+        st.isCheapestSticker && !isWinner
+          ? '<span class="cheapest-tag">Más barata en poste</span>'
+          : '';
+
+      const extraMinRounded = Math.max(0, Math.round(st.totalExtraMin));
+      const jamPart =
+        st.trafficDelayMin >= 1
+          ? ` (${Math.round(st.trafficDelayMin)} min atasco)`
+          : '';
+
+      return `
+        <article class="station-card ${isSelected ? 'is-selected' : ''}" data-station-id="${escapeHtml(
+        st.id
+      )}" tabindex="0">
+          <div class="station-head">
+            <div class="station-id-block">
+              <span class="rank-badge ${isWinner ? 'is-winner' : ''}">#${st.rank}</span>
+              <div style="min-width:0">
+                <h3 class="station-brand">${escapeHtml(st.brand)} ${cheapestBadge}</h3>
+                <p class="station-address">${escapeHtml(st.address)}${
+        st.municipality ? `, ${escapeHtml(st.municipality)}` : ''
+      }</p>
+              </div>
+            </div>
+            <div class="station-price-block">
+              <div class="total-cost">${formatEur(st.totalRealCostEur)}</div>
+              <div class="diff-pill ${isWinner ? 'is-best' : ''}">${diffLabel}</div>
+            </div>
+          </div>
+
+          <div class="breakdown-grid">
+            <div class="breakdown-cell">
+              <span class="breakdown-label">Repostaje (${state.liters} L)</span>
+              <span class="breakdown-val">${formatEur(st.refuelCostEur)}</span>
+              <span class="breakdown-sub">${formatPrice(st.price)}</span>
+            </div>
+            <div class="breakdown-cell">
+              <span class="breakdown-label">Desvío (ida/vuelta)</span>
+              <span class="breakdown-val">+${formatEur(st.detourFuelCostEur)}</span>
+              <span class="breakdown-sub">+${st.extraDistanceKm
+                .toFixed(1)
+                .replace('.', ',')} km</span>
+            </div>
+            <div class="breakdown-cell">
+              <span class="breakdown-label">Tiempo + tráfico</span>
+              <span class="breakdown-val">+${formatEur(st.timeCostEur)}</span>
+              <span class="breakdown-sub">+${extraMinRounded} min${jamPart}</span>
+            </div>
+          </div>
+
+          <div class="station-footer">
+            <span class="traffic-pill ${st.trafficLevel}">${escapeHtml(st.trafficLabel)}</span>
+            <span>${escapeHtml(st.schedule || 'Horario no especificado')}</span>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  el.stationList.querySelectorAll('.station-card').forEach((card) => {
+    const id = card.dataset.stationId;
+    card.addEventListener('click', () => selectStation(id, false));
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        selectStation(id, false);
+      }
+    });
+  });
+
+  routeMap.renderResults({
+    origin: state.origin,
+    destination: state.destination,
+    baseGeometry: state.lastBaseRoute.geometry,
+    rankedStations: state.ranked,
+    selectedId: selected.id,
+  });
+}
+
+function selectStation(stationId, scrollToCard) {
+  state.selectedStationId = stationId;
+  routeMap.highlightStation(stationId, state.ranked);
+
+  el.stationList.querySelectorAll('.station-card').forEach((card) => {
+    const active = card.dataset.stationId === stationId;
+    card.classList.toggle('is-selected', active);
+    if (active && scrollToCard) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  });
+
+  const selected = state.ranked.find((s) => s.id === stationId);
+  if (selected) {
+    const gmapsLink = el.winnerBanner.querySelector('.nav-btn-primary');
+    const wazeLink = el.winnerBanner.querySelector('.nav-btn-secondary');
+    const titleEl = el.winnerBanner.querySelector('.winner-title');
+    if (gmapsLink) gmapsLink.href = buildGoogleMapsUrl(selected);
+    if (wazeLink) wazeLink.href = buildWazeUrl(selected);
+    if (titleEl) {
+      titleEl.textContent = `${selected.brand} · ${formatPrice(selected.price)}`;
+    }
+  }
+}
+
+// --- Inicialización ---
+loadPrefs();
+syncControlsFromState();
+initStations(false);
