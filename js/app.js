@@ -109,7 +109,40 @@ const el = {
   resultsCount: document.getElementById('results-count'),
   stationList: document.getElementById('station-list'),
   mapLegend: document.getElementById('map-legend'),
-  examplePills: document.querySelectorAll('.example-pill'),
+  presetChips: document.querySelectorAll('.preset-chip'),
+};
+
+const PRESET_PLACES = {
+  ford: {
+    lat: 39.318731,
+    lon: -0.415178,
+    shortLabel: 'Factoría Ford, Almussafes',
+    label: 'Factoría Ford, Almussafes, Valencia',
+  },
+  borboto: {
+    lat: 39.515918,
+    lon: -0.390738,
+    shortLabel: 'Borbotó, Valencia',
+    label: 'Borbotó, Pobles del Nord, Valencia',
+  },
+  moncada: {
+    lat: 39.545048,
+    lon: -0.394102,
+    shortLabel: 'Moncada, Valencia',
+    label: 'Moncada, Valencia',
+  },
+  upv: {
+    lat: 39.480852,
+    lon: -0.342031,
+    shortLabel: 'UPV · Camí de Vera, Valencia',
+    label: 'Universitat Politècnica de València, Camí de Vera, Valencia',
+  },
+};
+
+const PRESET_ROUTES = {
+  'ford-borboto': { origin: PRESET_PLACES.ford, destination: PRESET_PLACES.borboto },
+  'ford-moncada': { origin: PRESET_PLACES.ford, destination: PRESET_PLACES.moncada },
+  'ford-upv': { origin: PRESET_PLACES.ford, destination: PRESET_PLACES.upv },
 };
 
 const routeMap = new RouteMap('map', (stationId) => {
@@ -376,13 +409,16 @@ el.selectCorridor.addEventListener('change', () => {
   }
 });
 
-// --- Ejemplos rápidos ---
-el.examplePills.forEach((pill) => {
-  pill.addEventListener('click', () => {
-    el.inputOrigin.value = pill.dataset.a;
-    el.inputDestination.value = pill.dataset.b;
-    state.origin = null;
-    state.destination = null;
+// --- Rutas habituales predefinidas (1 toque con coordenadas exactas) ---
+el.presetChips.forEach((chip) => {
+  chip.addEventListener('click', () => {
+    const preset = PRESET_ROUTES[chip.dataset.preset];
+    if (!preset) return;
+    el.presetChips.forEach((c) => c.classList.toggle('active', c === chip));
+    state.origin = { ...preset.origin };
+    state.destination = { ...preset.destination };
+    el.inputOrigin.value = preset.origin.shortLabel;
+    el.inputDestination.value = preset.destination.shortLabel;
     runSearch();
   });
 });

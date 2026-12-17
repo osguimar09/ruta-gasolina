@@ -110,6 +110,12 @@
         <div class="panel-body">
           <!-- VISTA 1: RUTA A -> B -->
           <div id="view-route" class="view-pane">
+            <div class="presets-bar" aria-label="Rutas habituales">
+              <button type="button" class="preset-chip" data-preset="ford-borboto">Ford → Borbotó</button>
+              <button type="button" class="preset-chip" data-preset="ford-moncada">Ford → Moncada</button>
+              <button type="button" class="preset-chip" data-preset="ford-upv">Ford → UPV</button>
+            </div>
+
             <form id="route-form" class="search-block" autocomplete="off">
               <div class="route-box">
                 <div class="route-connector" aria-hidden="true">
@@ -269,20 +275,10 @@
             <section id="empty-state" class="empty-card">
               <p class="empty-title">Dinero real por un lado, tiempo real por otro</p>
               <p class="empty-copy">
-                Calculamos exactamente cuánto pagas en euros sumando la gasolina que quemas en el desvío, y te
-                mostramos cuántos minutos te cuesta cada parada para que decidas si te compensa.
+                Elige arriba una de tus rutas habituales de <strong>Ford Almussafes</strong> o escribe cualquier
+                origen y destino. Calculamos cuánto pagas en euros reales (repostaje + combustible del desvío)
+                y los minutos totales de parada para que decidas si te compensa.
               </p>
-              <div class="examples-row">
-                <button type="button" class="example-pill" data-a="Moncada, Valencia" data-b="Almussafes, Valencia">
-                  Moncada → Almussafes
-                </button>
-                <button type="button" class="example-pill" data-a="Valencia" data-b="Alicante">
-                  Valencia → Alicante
-                </button>
-                <button type="button" class="example-pill" data-a="Madrid" data-b="Toledo">
-                  Madrid → Toledo
-                </button>
-              </div>
             </section>
           </div>
 
