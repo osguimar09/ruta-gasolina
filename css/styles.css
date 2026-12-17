@@ -336,6 +336,60 @@ body {
   background: var(--accent-soft);
 }
 
+.tank-link-accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.tank-link-accent:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #ffffff;
+}
+
+.tank-link-accent:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.tank-agenda-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+  line-height: 1.35;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-hairline);
+}
+
+.tank-agenda-status.ok {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.tank-agenda-status.error {
+  color: var(--danger-ink);
+}
+
+.tank-ics-mini {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  cursor: pointer;
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
+
+.tank-ics-mini:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .tank-prompt {
   margin-top: 2px;
   padding: 10px;

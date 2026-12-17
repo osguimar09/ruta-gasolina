@@ -24,10 +24,18 @@ import {
   applyRefuel,
   buildRefuelIcs,
   estimateTankState,
+  toIsoDate,
 } from './tank.js';
+import {
+  AGENDA_CONNECT_URL,
+  fetchAgendaWorkdays,
+  upsertRefuelTaskInAgenda,
+} from './agenda-sync.js';
 
 const STORAGE_KEY = 'ruta_gasolina_prefs_v1';
 const TANK_STORAGE_KEY = 'ruta_gasolina_tank_v1';
+const AGENDA_TOKEN_KEY = 'ruta_gasolina_agenda_token_v1';
+const AGENDA_DAYS_CACHE_KEY = 'ruta_gasolina_agenda_days_v1';
 
 const state = {
   stations: [],
@@ -716,7 +724,7 @@ function selectStation(stationId, scrollToCard) {
   }
 }
 
-// --- Estimador automático del depósito (Peugeot 308) ---
+// --- Estimador automático del depósito (Peugeot 308) + Sincronización Agenda Óscar ---
 const tankEl = {
   pctLabel: document.getElementById('tank-pct-label'),
   litersLabel: document.getElementById('tank-liters-label'),
@@ -725,7 +733,10 @@ const tankEl = {
   daysLeft: document.getElementById('tank-days-left'),
   btnCheckIn: document.getElementById('btn-tank-checkin'),
   btnRefuel: document.getElementById('btn-tank-refuel'),
+  btnAgenda: document.getElementById('btn-tank-agenda'),
   btnIcs: document.getElementById('btn-tank-ics'),
+  agendaStatus: document.getElementById('tank-agenda-status'),
+  agendaMsg: document.getElementById('tank-agenda-msg'),
   checkInPrompt: document.getElementById('tank-checkin-prompt'),
   btnDismissCheckIn: document.getElementById('btn-dismiss-checkin'),
   needleChips: document.querySelectorAll('.needle-chip'),
@@ -737,9 +748,11 @@ const tankEl = {
 };
 
 let tankConfig = { ...DEFAULT_TANK_CONFIG };
+let agendaToken = '';
+let agendaDaysCache = null; // { daysMap: {...}, syncedAt: '...' }
 let checkInDismissedThisSession = false;
 
-function loadTankConfig() {
+function loadTankAndAgenda() {
   try {
     const raw = localStorage.getItem(TANK_STORAGE_KEY);
     if (raw) {
@@ -748,6 +761,32 @@ function loadTankConfig() {
   } catch {
     tankConfig = { ...DEFAULT_TANK_CONFIG };
   }
+
+  try {
+    agendaToken = localStorage.getItem(AGENDA_TOKEN_KEY) || '';
+    const cachedDays = localStorage.getItem(AGENDA_DAYS_CACHE_KEY);
+    if (cachedDays) agendaDaysCache = JSON.parse(cachedDays);
+  } catch {
+    agendaToken = '';
+    agendaDaysCache = null;
+  }
+
+  // Capturar conexión en 1 clic desde https://agenda-oscar.onrender.com/gasolina
+  if (window.location.hash && window.location.hash.includes('agenda_token=')) {
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
+    const incoming = (hashParams.get('agenda_token') || '').trim();
+    if (incoming) {
+      agendaToken = incoming;
+      try {
+        localStorage.setItem(AGENDA_TOKEN_KEY, agendaToken);
+      } catch {
+        // Ignorar
+      }
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+      return true; // indica que debemos lanzar la primera sincronización ahora
+    }
+  }
+  return false;
 }
 
 function saveTankConfig() {
@@ -756,6 +795,11 @@ function saveTankConfig() {
   } catch {
     // Ignorar
   }
+}
+
+function setAgendaStatus(kind, text) {
+  tankEl.agendaStatus.className = `tank-agenda-status ${kind || ''}`.trim();
+  tankEl.agendaMsg.textContent = text;
 }
 
 function formatShortEsDate(date) {
@@ -767,7 +811,8 @@ function formatShortEsDate(date) {
 }
 
 function renderTankWidget() {
-  const est = estimateTankState(tankConfig, new Date());
+  const daysMap = agendaDaysCache?.daysMap || null;
+  const est = estimateTankState(tankConfig, new Date(), daysMap);
   tankEl.pctLabel.textContent = `~${est.estimatedPct} %`;
   tankEl.litersLabel.textContent = `(${Math.round(est.estimatedLiters)} L estimados)`;
   tankEl.nextDate.textContent =
@@ -782,11 +827,76 @@ function renderTankWidget() {
       ? `Conviene repostar ya (${rateText} L/día lab.)`
       : `Quedan ~${est.workdaysRemaining} días laborales (${rateText} L/día)`;
 
+  tankEl.btnAgenda.textContent = agendaToken ? 'Sincronizar Agenda' : 'Conectar Agenda';
+
+  const skippedNote =
+    est.skippedWeekdays.length > 0
+      ? ` · Saltando ${est.skippedWeekdays
+          .slice(0, 2)
+          .map((s) => `${s.iso.slice(8, 10)}/${s.iso.slice(5, 7)} (${s.reason})`)
+          .join(', ')}`
+      : '';
+
+  if (est.usingAgendaCalendar) {
+    setAgendaStatus('ok', `Usando días laborales de Agenda Óscar${skippedNote}`);
+  } else if (agendaToken) {
+    setAgendaStatus('', `Agenda conectada. Pulsa «Sincronizar Agenda» para crear el evento.${skippedNote}`);
+  } else {
+    setAgendaStatus('', `Calendario Ford Almussafes${skippedNote}. Conecta tu Agenda para poner el evento.`);
+  }
+
   // Mostrar pregunta automática cada X días o si baja del 25 %
   if (est.needsCheckIn && !checkInDismissedThisSession && tankEl.refuelForm.hidden) {
     tankEl.checkInPrompt.hidden = false;
   }
 }
+
+async function syncWithAgenda() {
+  if (!agendaToken) {
+    window.open(AGENDA_CONNECT_URL, '_blank', 'noopener');
+    setAgendaStatus('', 'Abre Agenda Óscar, inicia sesión y pulsa «Conectar RutaGasolina en 1 clic».');
+    return;
+  }
+
+  tankEl.btnAgenda.disabled = true;
+  tankEl.btnAgenda.textContent = 'Sincronizando...';
+  setAgendaStatus('', 'Leyendo tus días laborales en Agenda Óscar (puede tardar ~1 min si Render estaba dormido)...');
+
+  try {
+    const todayIso = toIsoDate(new Date());
+    const fetched = await fetchAgendaWorkdays(agendaToken, todayIso, 42);
+    agendaDaysCache = fetched;
+    try {
+      localStorage.setItem(AGENDA_DAYS_CACHE_KEY, JSON.stringify(fetched));
+    } catch {
+      // Ignorar
+    }
+
+    const est = estimateTankState(tankConfig, new Date(), fetched.daysMap);
+    renderTankWidget();
+
+    setAgendaStatus('', `Guardando «Coche: Repostar» el ${formatShortEsDate(est.nextRefuelDate)} en Agenda Óscar...`);
+    await upsertRefuelTaskInAgenda(agendaToken, est, tankConfig.carName);
+
+    const skippedText =
+      est.skippedWeekdays.length > 0
+        ? ` (saltando ${est.skippedWeekdays.map((s) => s.reason).slice(0, 2).join(', ')})`
+        : '';
+    setAgendaStatus(
+      'ok',
+      `Evento guardado en Agenda Óscar para el ${formatShortEsDate(est.nextRefuelDate)} a las 16:45${skippedText}.`
+    );
+  } catch (err) {
+    setAgendaStatus('error', err.message || 'No se pudo sincronizar con Agenda Óscar.');
+  } finally {
+    tankEl.btnAgenda.disabled = false;
+    tankEl.btnAgenda.textContent = agendaToken ? 'Sincronizar Agenda' : 'Conectar Agenda';
+  }
+}
+
+tankEl.btnAgenda.addEventListener('click', () => {
+  syncWithAgenda();
+});
 
 tankEl.btnCheckIn.addEventListener('click', () => {
   tankEl.refuelForm.hidden = true;
@@ -801,7 +911,7 @@ tankEl.btnDismissCheckIn.addEventListener('click', () => {
 tankEl.needleChips.forEach((chip) => {
   chip.addEventListener('click', () => {
     const pct = Number(chip.dataset.pct);
-    tankConfig = applyNeedleCheckIn(tankConfig, pct, new Date());
+    tankConfig = applyNeedleCheckIn(tankConfig, pct, new Date(), agendaDaysCache?.daysMap || null);
     saveTankConfig();
     checkInDismissedThisSession = true;
     tankEl.checkInPrompt.hidden = true;
@@ -828,7 +938,8 @@ tankEl.refuelForm.addEventListener('submit', (e) => {
   tankConfig = applyRefuel(
     tankConfig,
     { euros, pricePerLiter, finalPct },
-    new Date()
+    new Date(),
+    agendaDaysCache?.daysMap || null
   );
   saveTankConfig();
   tankEl.refuelForm.hidden = true;
@@ -837,7 +948,7 @@ tankEl.refuelForm.addEventListener('submit', (e) => {
 });
 
 tankEl.btnIcs.addEventListener('click', () => {
-  const est = estimateTankState(tankConfig, new Date());
+  const est = estimateTankState(tankConfig, new Date(), agendaDaysCache?.daysMap || null);
   const icsContent = buildRefuelIcs(est, tankConfig.carName);
   const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -852,7 +963,10 @@ tankEl.btnIcs.addEventListener('click', () => {
 
 // --- Inicialización ---
 loadPrefs();
-loadTankConfig();
+const justConnectedAgenda = loadTankAndAgenda();
 syncControlsFromState();
 renderTankWidget();
 initStations(false);
+if (justConnectedAgenda) {
+  syncWithAgenda();
+}
