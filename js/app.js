@@ -18,8 +18,16 @@ import {
   rankEvaluatedStations,
   selectCorridorCandidates,
 } from './optimizer.js';
+import {
+  DEFAULT_TANK_CONFIG,
+  applyNeedleCheckIn,
+  applyRefuel,
+  buildRefuelIcs,
+  estimateTankState,
+} from './tank.js';
 
 const STORAGE_KEY = 'ruta_gasolina_prefs_v1';
+const TANK_STORAGE_KEY = 'ruta_gasolina_tank_v1';
 
 const state = {
   stations: [],
@@ -708,7 +716,143 @@ function selectStation(stationId, scrollToCard) {
   }
 }
 
+// --- Estimador automático del depósito (Peugeot 308) ---
+const tankEl = {
+  pctLabel: document.getElementById('tank-pct-label'),
+  litersLabel: document.getElementById('tank-liters-label'),
+  nextDate: document.getElementById('tank-next-date'),
+  barFill: document.getElementById('tank-bar-fill'),
+  daysLeft: document.getElementById('tank-days-left'),
+  btnCheckIn: document.getElementById('btn-tank-checkin'),
+  btnRefuel: document.getElementById('btn-tank-refuel'),
+  btnIcs: document.getElementById('btn-tank-ics'),
+  checkInPrompt: document.getElementById('tank-checkin-prompt'),
+  btnDismissCheckIn: document.getElementById('btn-dismiss-checkin'),
+  needleChips: document.querySelectorAll('.needle-chip'),
+  refuelForm: document.getElementById('tank-refuel-form'),
+  refuelEuros: document.getElementById('refuel-euros'),
+  refuelPrice: document.getElementById('refuel-price'),
+  refuelPct: document.getElementById('refuel-pct'),
+  btnCancelRefuel: document.getElementById('btn-cancel-refuel'),
+};
+
+let tankConfig = { ...DEFAULT_TANK_CONFIG };
+let checkInDismissedThisSession = false;
+
+function loadTankConfig() {
+  try {
+    const raw = localStorage.getItem(TANK_STORAGE_KEY);
+    if (raw) {
+      tankConfig = { ...DEFAULT_TANK_CONFIG, ...JSON.parse(raw) };
+    }
+  } catch {
+    tankConfig = { ...DEFAULT_TANK_CONFIG };
+  }
+}
+
+function saveTankConfig() {
+  try {
+    localStorage.setItem(TANK_STORAGE_KEY, JSON.stringify(tankConfig));
+  } catch {
+    // Ignorar
+  }
+}
+
+function formatShortEsDate(date) {
+  return date.toLocaleDateString('es-ES', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
+function renderTankWidget() {
+  const est = estimateTankState(tankConfig, new Date());
+  tankEl.pctLabel.textContent = `~${est.estimatedPct} %`;
+  tankEl.litersLabel.textContent = `(${Math.round(est.estimatedLiters)} L estimados)`;
+  tankEl.nextDate.textContent =
+    est.workdaysRemaining <= 0 ? 'Hoy / Mañana' : formatShortEsDate(est.nextRefuelDate);
+
+  tankEl.barFill.style.width = `${Math.max(4, Math.min(100, est.estimatedPct))}%`;
+  tankEl.barFill.className = `tank-bar-fill ${est.statusLevel}`;
+
+  const rateText = est.litersPerWorkday.toFixed(1).replace('.', ',');
+  tankEl.daysLeft.textContent =
+    est.workdaysRemaining <= 0
+      ? `Conviene repostar ya (${rateText} L/día lab.)`
+      : `Quedan ~${est.workdaysRemaining} días laborales (${rateText} L/día)`;
+
+  // Mostrar pregunta automática cada X días o si baja del 25 %
+  if (est.needsCheckIn && !checkInDismissedThisSession && tankEl.refuelForm.hidden) {
+    tankEl.checkInPrompt.hidden = false;
+  }
+}
+
+tankEl.btnCheckIn.addEventListener('click', () => {
+  tankEl.refuelForm.hidden = true;
+  tankEl.checkInPrompt.hidden = !tankEl.checkInPrompt.hidden;
+});
+
+tankEl.btnDismissCheckIn.addEventListener('click', () => {
+  checkInDismissedThisSession = true;
+  tankEl.checkInPrompt.hidden = true;
+});
+
+tankEl.needleChips.forEach((chip) => {
+  chip.addEventListener('click', () => {
+    const pct = Number(chip.dataset.pct);
+    tankConfig = applyNeedleCheckIn(tankConfig, pct, new Date());
+    saveTankConfig();
+    checkInDismissedThisSession = true;
+    tankEl.checkInPrompt.hidden = true;
+    renderTankWidget();
+  });
+});
+
+tankEl.btnRefuel.addEventListener('click', () => {
+  tankEl.checkInPrompt.hidden = true;
+  tankEl.refuelForm.hidden = !tankEl.refuelForm.hidden;
+});
+
+tankEl.btnCancelRefuel.addEventListener('click', () => {
+  tankEl.refuelForm.hidden = true;
+});
+
+tankEl.refuelForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const euros = Number.parseFloat(tankEl.refuelEuros.value);
+  const pricePerLiter = Number.parseFloat(tankEl.refuelPrice.value);
+  const rawPct = tankEl.refuelPct.value.trim();
+  const finalPct = rawPct ? Number.parseFloat(rawPct) : null;
+
+  tankConfig = applyRefuel(
+    tankConfig,
+    { euros, pricePerLiter, finalPct },
+    new Date()
+  );
+  saveTankConfig();
+  tankEl.refuelForm.hidden = true;
+  tankEl.refuelPct.value = '';
+  renderTankWidget();
+});
+
+tankEl.btnIcs.addEventListener('click', () => {
+  const est = estimateTankState(tankConfig, new Date());
+  const icsContent = buildRefuelIcs(est, tankConfig.carName);
+  const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `repostar-${est.nextRefuelIso}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+});
+
 // --- Inicialización ---
 loadPrefs();
+loadTankConfig();
 syncControlsFromState();
+renderTankWidget();
 initStations(false);

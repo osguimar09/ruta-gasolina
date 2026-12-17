@@ -210,6 +210,233 @@ body {
   background: #ef4444;
 }
 
+/* --- Tank Estimator Card (Peugeot 308) --- */
+.tank-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tank-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.tank-kicker {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.tank-headline {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.tank-headline strong {
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  color: var(--ink-primary);
+}
+
+.tank-headline span {
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+}
+
+.tank-next-box {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.tank-next-label {
+  display: block;
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+}
+
+.tank-next-date {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.tank-bar-track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.tank-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.tank-bar-fill.warn {
+  background: #d97706;
+}
+
+.tank-bar-fill.danger {
+  background: #dc2626;
+}
+
+.tank-reserve-mark {
+  position: absolute;
+  left: 15%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.tank-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.74rem;
+  color: var(--ink-secondary);
+}
+
+.tank-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.tank-link-btn {
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.tank-link-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tank-prompt {
+  margin-top: 2px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-soft-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tank-prompt-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #134e4a;
+}
+
+.tank-close-mini {
+  border: none;
+  background: transparent;
+  color: #134e4a;
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 2px 4px;
+}
+
+.needle-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.needle-chip {
+  flex: 1 1 auto;
+  border: 1px solid var(--accent-soft-border);
+  background: #ffffff;
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 5px 7px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.needle-chip:hover {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.tank-refuel-form {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tank-refuel-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.tank-refuel-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.tank-refuel-grid input {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--ink-primary);
+}
+
+.tank-refuel-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.tank-refuel-actions .primary-btn,
+.tank-refuel-actions .secondary-btn {
+  width: auto;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+}
+
 /* --- Route Form Card --- */
 .route-card {
   background: var(--bg-surface);

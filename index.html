@@ -81,6 +81,71 @@
           <span id="status-text">Cargando precios de gasolineras...</span>
         </div>
 
+        <section class="tank-card" id="tank-card" aria-label="Estimación de depósito Peugeot 308">
+          <div class="tank-top">
+            <div>
+              <span class="tank-kicker">Peugeot 308 (60 L) · Estimación automática</span>
+              <div class="tank-headline">
+                <strong id="tank-pct-label">~75 %</strong>
+                <span id="tank-liters-label">(45 L estimados)</span>
+              </div>
+            </div>
+            <div class="tank-next-box">
+              <span class="tank-next-label">Próximo repostaje</span>
+              <strong id="tank-next-date" class="tank-next-date">—</strong>
+            </div>
+          </div>
+
+          <div class="tank-bar-track" aria-hidden="true">
+            <div class="tank-bar-fill" id="tank-bar-fill" style="width: 75%"></div>
+            <div class="tank-reserve-mark" title="Reserva (~15%)"></div>
+          </div>
+
+          <div class="tank-meta-row">
+            <span id="tank-days-left">Quedan ~8 días laborales (4,1 L/día)</span>
+            <div class="tank-actions">
+              <button type="button" id="btn-tank-checkin" class="tank-link-btn">Aguja</button>
+              <button type="button" id="btn-tank-refuel" class="tank-link-btn">Repostaje</button>
+              <button type="button" id="btn-tank-ics" class="tank-link-btn">Agenda (.ics)</button>
+            </div>
+          </div>
+
+          <div class="tank-prompt" id="tank-checkin-prompt" hidden>
+            <div class="tank-prompt-header">
+              <span>¿Por dónde va la aguja hoy? (afina la estimación)</span>
+              <button type="button" id="btn-dismiss-checkin" class="tank-close-mini" aria-label="Cerrar">✕</button>
+            </div>
+            <div class="needle-chips">
+              <button type="button" class="needle-chip" data-pct="15">Reserva (15%)</button>
+              <button type="button" class="needle-chip" data-pct="25">25%</button>
+              <button type="button" class="needle-chip" data-pct="50">50%</button>
+              <button type="button" class="needle-chip" data-pct="75">75%</button>
+              <button type="button" class="needle-chip" data-pct="100">Lleno</button>
+            </div>
+          </div>
+
+          <form class="tank-refuel-form" id="tank-refuel-form" hidden>
+            <div class="tank-refuel-grid">
+              <label>
+                <span>Importe (€)</span>
+                <input id="refuel-euros" type="number" step="0.5" min="5" max="150" value="40" required />
+              </label>
+              <label>
+                <span>Precio (€/L)</span>
+                <input id="refuel-price" type="number" step="0.001" min="0.5" max="3" value="1.489" required />
+              </label>
+              <label>
+                <span>Aguja final (%)</span>
+                <input id="refuel-pct" type="number" step="5" min="15" max="100" placeholder="Ej. 75" />
+              </label>
+            </div>
+            <div class="tank-refuel-actions">
+              <button type="button" id="btn-cancel-refuel" class="secondary-btn">Cancelar</button>
+              <button type="submit" class="primary-btn">Guardar y calibrar</button>
+            </div>
+          </form>
+        </section>
+
         <form id="route-form" class="route-card" autocomplete="off">
           <div class="route-inputs-grid">
             <div class="field-group">
