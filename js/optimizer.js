@@ -77,7 +77,7 @@ export function estimateTrafficProfile(now = new Date(), mode = 'auto') {
  */
 export function selectCorridorCandidates(stations, basePolyline, params) {
   const {
-    fuelType = 'g95',
+    fuelType = 'diesel',
     maxDetourKm = 8,
     liters = 45,
     consumptionL100 = 6.5,
@@ -181,7 +181,9 @@ export function evaluateStation(station, baseRoute, viaRoute, params) {
   } else {
     const profile = estimateTrafficProfile(now, trafficMode);
     const avgDetourSpeedKmh =
-      rawExtraDriveMin > 0.25 ? extraDistanceKm / (rawExtraDriveMin / 60) : 60;
+      rawExtraDriveMin > 0.25 && extraDistanceKm >= 0.4
+        ? extraDistanceKm / (rawExtraDriveMin / 60)
+        : 60;
     const urbanFactor = avgDetourSpeedKmh < 32 ? 1.35 : avgDetourSpeedKmh < 50 ? 1.0 : 0.55;
 
     trafficDelayMin = rawExtraDriveMin * profile.extraFactor * urbanFactor;
@@ -248,9 +250,6 @@ export function rankEvaluatedStations(evaluated) {
   }
 
   const fastest = [...evaluated].sort((a, b) => a.totalStopTimeMin - b.totalStopTimeMin)[0];
-  const cheapestOverall = [...evaluated].sort(
-    (a, b) => a.totalMoneyCostEur - b.totalMoneyCostEur
-  )[0];
   const avgMoneyCost =
     evaluated.reduce((acc, s) => acc + s.totalMoneyCostEur, 0) / evaluated.length;
 
@@ -286,11 +285,17 @@ export function rankEvaluatedStations(evaluated) {
     };
   });
 
+  const cheapestOverall = [...scored].sort(
+    (a, b) => a.totalMoneyCostEur - b.totalMoneyCostEur
+  )[0];
   const ordered = [...scored].sort((a, b) => a.sortScore - b.sortScore);
   const winner = ordered[0];
   const savingsVsAvgEur = Math.max(0, avgMoneyCost - winner.totalMoneyCostEur);
   const withinLimitCount = ordered.filter((s) => !s.exceedsMaxTime).length;
   const overLimitCount = ordered.length - withinLimitCount;
+
+  const fmtEur = (v) => v.toFixed(2).replace('.', ',');
+  const fmtKm = (v) => v.toFixed(1).replace('.', ',');
 
   let reason = '';
   const winnerName = winner.municipality
@@ -298,8 +303,8 @@ export function rankEvaluatedStations(evaluated) {
     : winner.brand;
 
   if (winner.id !== fastest.id && winner.savingsVsFastestEur >= 0.5) {
-    reason = `Te ahorra ${winner.savingsVsFastestEur.toFixed(
-      2
+    reason = `Te ahorra ${fmtEur(
+      winner.savingsVsFastestEur
     )} € reales frente a la más directa por solo +${winner.extraMinVsFastest} min más (~${Math.round(
       winner.totalStopTimeMin
     )} min totales).`;
@@ -312,16 +317,16 @@ export function rankEvaluatedStations(evaluated) {
         : cheapestOverall.brand;
     reason = `Mejor equilibrio (${Math.round(
       winner.totalStopTimeMin
-    )} min totales). ${cheapName} ahorraría ${saveDiff.toFixed(
-      2
+    )} min totales). ${cheapName} ahorraría ${fmtEur(
+      saveDiff
     )} € más, pero te cuesta +${extraMin} min extra.`;
   } else if (withinLimitCount === 0) {
     reason = `Todas las opciones superan tus ${winner.maxTimeMin} min. La más rentable es ${winnerName} (${Math.round(
       winner.totalStopTimeMin
     )} min totales).`;
   } else {
-    reason = `Es a la vez muy rápida de paso (+${winner.extraDistanceKm.toFixed(
-      1
+    reason = `Es a la vez muy rápida de paso (+${fmtKm(
+      winner.extraDistanceKm
     )} km, ~${Math.round(winner.totalStopTimeMin)} min totales) y la más rentable en euros reales.`;
   }
 

@@ -44,7 +44,7 @@ const state = {
   stationsSource: '',
   origin: null,
   destination: null,
-  fuelType: 'g95',
+  fuelType: 'diesel',
   liters: 45,
   consumptionL100: 6.5,
   maxTimeMin: 20,
@@ -723,7 +723,11 @@ function renderResults() {
       }
 
       const moneyDiffText = isWinner
-        ? 'Mejor en tu límite'
+        ? st.highValueFlex
+          ? 'Compensa por ahorro'
+          : st.exceedsMaxTime
+          ? 'Más rentable'
+          : 'Mejor en tu límite'
         : st.diffFromWinnerEur > 0
         ? `+${formatEur(st.diffFromWinnerEur)} vs #1`
         : `${formatEur(st.diffFromWinnerEur)} vs #1`;

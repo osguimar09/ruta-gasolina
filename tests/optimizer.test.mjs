@@ -97,11 +97,13 @@ test('ahorrar muy poco (0,40 €) por un desvío largo fuera de límite NO gana 
   const evalPaso = evaluateStation(onRouteStation, baseRoute, onRouteVia, params);
   const evalLenta = evaluateStation(slightlyCheaperSlow, baseRoute, slowVia, params);
 
-  const { ranked } = rankEvaluatedStations([evalLenta, evalPaso]);
+  const { ranked, summary } = rankEvaluatedStations([evalLenta, evalPaso]);
 
   assert.equal(ranked[0].id, 'paso');
   assert.equal(ranked[1].id, 'lenta');
   assert.equal(ranked[1].exceedsMaxTime, true);
+  assert.match(summary.reason, /LENTA LEJANA/);
+  assert.match(summary.reason, /,/);
 });
 
 test('modo TomTom en vivo calcula tiempo total (desvío real con tráfico + 5 min parada) sin doble conteo', () => {

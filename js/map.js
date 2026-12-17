@@ -115,13 +115,15 @@ export class RouteMap {
       this.highlightStation(active.id, rankedStations);
     }
 
-    // 5. Ajustar vista al recorrido completo
+    // 5. Ajustar vista al recorrido completo (compensando el panel flotante izquierdo en escritorio)
     const boundsPoints = [];
     if (baseGeometry) boundsPoints.push(...baseGeometry);
     for (const st of rankedStations) boundsPoints.push([st.lat, st.lon]);
     if (boundsPoints.length > 0) {
+      const isDesktop = typeof window !== 'undefined' && window.innerWidth > 900;
       this.map.fitBounds(L.latLngBounds(boundsPoints), {
-        padding: [42, 42],
+        paddingTopLeft: isDesktop ? [460, 48] : [42, 42],
+        paddingBottomRight: [48, 48],
         maxZoom: 14,
       });
     }
