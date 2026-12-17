@@ -295,6 +295,7 @@ export function rankEvaluatedStations(evaluated) {
   const overLimitCount = ordered.length - withinLimitCount;
 
   const fmtEur = (v) => v.toFixed(2).replace('.', ',');
+  const fmtPrice = (v) => v.toFixed(3).replace('.', ',');
   const fmtKm = (v) => v.toFixed(1).replace('.', ',');
 
   let reason = '';
@@ -305,7 +306,9 @@ export function rankEvaluatedStations(evaluated) {
   if (winner.id !== fastest.id && winner.savingsVsFastestEur >= 0.5) {
     reason = `Te ahorra ${fmtEur(
       winner.savingsVsFastestEur
-    )} € reales frente a la más directa por solo +${winner.extraMinVsFastest} min más (~${Math.round(
+    )} € reales frente a la más directa (${fastest.brand}, ${fmtPrice(
+      fastest.price
+    )} €/L) por +${winner.extraMinVsFastest} min más (~${Math.round(
       winner.totalStopTimeMin
     )} min totales).`;
   } else if (cheapestOverall.id !== winner.id && cheapestOverall.hardRejected) {
@@ -342,10 +345,13 @@ export function rankEvaluatedStations(evaluated) {
     summary: {
       winnerId: winner.id,
       fastestId: fastest.id,
+      fastestBrand: fastest.brand,
+      fastestPrice: fastest.price,
       cheapestMoneyId: cheapestOverall.id,
       withinLimitCount,
       overLimitCount,
       savingsVsAvgEur,
+      savingsVsFastestEur: winner.savingsVsFastestEur,
       avgMoneyCost,
       reason,
       evaluatedCount: evaluated.length,

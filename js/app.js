@@ -631,6 +631,71 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function renderWinnerBanner(selected) {
+  const isWinner = selected.rank === 1;
+  const fuelShort = FUEL_TYPES[state.fuelType].short;
+  const kicker = isWinner
+    ? `Recomendada #1 · ${fuelShort}`
+    : `Seleccionada #${selected.rank} · ${fuelShort}`;
+
+  let badgeText = '';
+  let reasonText = '';
+
+  if (isWinner) {
+    if (selected.id !== state.summary.fastestId && state.summary.savingsVsFastestEur >= 0.5) {
+      badgeText = `Ahorras ${formatEur(state.summary.savingsVsFastestEur)}`;
+    } else if (state.summary.savingsVsAvgEur >= 0.1) {
+      badgeText = `Ahorras ${formatEur(state.summary.savingsVsAvgEur)} vs media`;
+    } else {
+      badgeText = `${Math.round(selected.totalStopTimeMin)} min parada`;
+    }
+    reasonText = state.summary.reason;
+  } else {
+    badgeText = `${formatEur(selected.totalMoneyCostEur)} · ${Math.round(selected.totalStopTimeMin)} min`;
+    const diffEurText =
+      selected.diffFromWinnerEur > 0.005
+        ? `+${formatEur(selected.diffFromWinnerEur)}`
+        : selected.diffFromWinnerEur < -0.005
+        ? `${formatEur(selected.diffFromWinnerEur)}`
+        : 'mismo coste';
+    const diffMinText =
+      selected.extraMinVsWinner > 0
+        ? `+${selected.extraMinVsWinner} min`
+        : selected.extraMinVsWinner < 0
+        ? `${selected.extraMinVsWinner} min`
+        : 'mismo tiempo';
+    const addr = selected.municipality
+      ? `${selected.address}, ${selected.municipality}`
+      : selected.address;
+    reasonText = `${diffEurText} y ${diffMinText} frente a #1 · Desvío +${selected.extraDistanceKm
+      .toFixed(1)
+      .replace('.', ',')} km (${addr}).`;
+  }
+
+  el.winnerBanner.innerHTML = `
+    <div class="winner-top">
+      <div>
+        <div class="winner-kicker">${escapeHtml(kicker)}</div>
+        <h3 class="winner-title">${escapeHtml(selected.brand)} · ${formatPrice(selected.price)}</h3>
+      </div>
+      <span class="winner-savings">${escapeHtml(badgeText)}</span>
+    </div>
+    <p class="winner-reason">${escapeHtml(reasonText)}</p>
+    <div class="nav-actions">
+      <a class="nav-btn nav-btn-primary" href="${buildGoogleMapsUrl(
+        selected
+      )}" target="_blank" rel="noopener noreferrer">
+        Ir en Google Maps (A → Parada → B)
+      </a>
+      <a class="nav-btn nav-btn-secondary" href="${buildWazeUrl(
+        selected
+      )}" target="_blank" rel="noopener noreferrer">
+        Waze
+      </a>
+    </div>
+  `;
+}
+
 function renderResults() {
   el.emptyState.hidden = true;
   el.resultsSection.hidden = false;
@@ -652,33 +717,7 @@ function renderResults() {
     <span>${escapeHtml(trafficBadge)}</span>
   `;
 
-  const savingsText =
-    state.summary.savingsVsAvgEur >= 0.1
-      ? `Ahorras ${formatEur(state.summary.savingsVsAvgEur)}`
-      : `${Math.round(selected.totalStopTimeMin)} min parada`;
-
-  el.winnerBanner.innerHTML = `
-    <div class="winner-top">
-      <div>
-        <div class="winner-kicker">Recomendada · ${escapeHtml(FUEL_TYPES[state.fuelType].short)}</div>
-        <h3 class="winner-title">${escapeHtml(selected.brand)} · ${formatPrice(selected.price)}</h3>
-      </div>
-      <span class="winner-savings">${savingsText}</span>
-    </div>
-    <p class="winner-reason">${escapeHtml(state.summary.reason)}</p>
-    <div class="nav-actions">
-      <a class="nav-btn nav-btn-primary" href="${buildGoogleMapsUrl(
-        selected
-      )}" target="_blank" rel="noopener noreferrer">
-        Ir en Google Maps (A → Parada → B)
-      </a>
-      <a class="nav-btn nav-btn-secondary" href="${buildWazeUrl(
-        selected
-      )}" target="_blank" rel="noopener noreferrer">
-        Waze
-      </a>
-    </div>
-  `;
+  renderWinnerBanner(selected);
 
   const topWithinLimit = state.ranked.filter((s) => !s.exceedsMaxTime).length;
   el.resultsCount.textContent = `Top ${state.ranked.length} (${topWithinLimit} en tiempo) · ${state.summary.evaluatedCount} evaluadas`;
@@ -810,14 +849,7 @@ function selectStation(stationId, scrollToCard) {
 
   const selected = state.ranked.find((s) => s.id === stationId);
   if (selected) {
-    const gmapsLink = el.winnerBanner.querySelector('.nav-btn-primary');
-    const wazeLink = el.winnerBanner.querySelector('.nav-btn-secondary');
-    const titleEl = el.winnerBanner.querySelector('.winner-title');
-    if (gmapsLink) gmapsLink.href = buildGoogleMapsUrl(selected);
-    if (wazeLink) wazeLink.href = buildWazeUrl(selected);
-    if (titleEl) {
-      titleEl.textContent = `${selected.brand} · ${formatPrice(selected.price)}`;
-    }
+    renderWinnerBanner(selected);
   }
 }
 
