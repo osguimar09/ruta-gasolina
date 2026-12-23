@@ -949,11 +949,25 @@ function renderTankWidget() {
   tankEl.barFill.style.width = `${Math.max(4, Math.min(100, est.estimatedPct))}%`;
   tankEl.barFill.className = `tank-gauge-fill ${est.statusLevel}`;
 
-  const rateText = est.litersPerWorkday.toFixed(1).replace('.', ',');
+  const rateText = est.litersPerWorkday.toFixed(2).replace('.', ',');
+  const otherHome = est.currentHome === 'Borbotó' ? 'Moncada' : 'Borbotó';
+  const otherRateText = (est.litersPerWorkdayByHome?.[otherHome] || est.litersPerWorkday)
+    .toFixed(2)
+    .replace('.', ',');
   tankEl.daysLeft.textContent =
     est.workdaysRemaining <= 0
-      ? `Conviene repostar ya (${rateText} L/día laboral)`
-      : `Quedan ~${est.workdaysRemaining} días laborales (${rateText} L/día a Almussafes)`;
+      ? `En ${est.currentHome} · Conviene repostar ya (${rateText} L/día · ${otherHome} ${otherRateText})`
+      : `En ${est.currentHome} · Quedan ~${est.workdaysRemaining} días laborales (${rateText} L/día · ${otherHome} ${otherRateText})`;
+
+  const activeHomePreset = est.currentHome === 'Borbotó' ? 'ford-borboto' : 'ford-moncada';
+  el.presetChips.forEach((chip) => {
+    const key = chip.dataset.preset;
+    if (key === 'ford-borboto') {
+      chip.textContent = key === activeHomePreset ? 'Ford → Borbotó · hoy' : 'Ford → Borbotó';
+    } else if (key === 'ford-moncada') {
+      chip.textContent = key === activeHomePreset ? 'Ford → Moncada · hoy' : 'Ford → Moncada';
+    }
+  });
 
   tankEl.btnAgenda.textContent = agendaToken
     ? 'Sincronizar con Agenda Óscar'
@@ -968,11 +982,11 @@ function renderTankWidget() {
       : '';
 
   if (est.usingAgendaCalendar) {
-    setAgendaStatus('ok', `Usando días laborales reales de Agenda Óscar${skippedNote}`);
+    setAgendaStatus('ok', `Usando días y casa (${est.currentHome}) de Agenda Óscar${skippedNote}`);
   } else if (agendaToken) {
-    setAgendaStatus('', `Agenda conectada. Pulsa el botón para crear el evento.${skippedNote}`);
+    setAgendaStatus('', `Agenda conectada (${est.currentHome}). Pulsa el botón para sincronizar.${skippedNote}`);
   } else {
-    setAgendaStatus('', `Calendario Ford Almussafes${skippedNote}. Conecta tu Agenda para poner el evento.`);
+    setAgendaStatus('', `Calendario Ford + rotación (${est.currentHome})${skippedNote}. Conecta tu Agenda para sincronizar.`);
   }
 
   if (est.needsCheckIn && !checkInDismissedThisSession && tankEl.refuelForm.hidden) {
@@ -989,7 +1003,7 @@ async function syncWithAgenda() {
 
   tankEl.btnAgenda.disabled = true;
   tankEl.btnAgenda.textContent = 'Sincronizando…';
-  setAgendaStatus('', 'Leyendo tus días laborales en Agenda Óscar (puede tardar ~1 min si Render estaba dormido)…');
+  setAgendaStatus('', 'Leyendo tus días laborales y casa (Borbotó/Moncada) en Agenda Óscar…');
 
   try {
     const todayIso = toIsoDate(new Date());

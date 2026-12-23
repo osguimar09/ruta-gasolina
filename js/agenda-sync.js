@@ -1,12 +1,12 @@
 /**
  * Cliente bajo demanda para sincronizar RutaGasolina con Agenda Óscar.
  *
- * Respeta la cuota gratuita de Render: NUNCA hace llamadas automáticas al abrir
- * la app; solo se comunica con agenda-oscar.onrender.com cuando el usuario
- * pulsa "Sincronizar Agenda" y guarda los 42 días en localStorage.
+ * Nunca hace llamadas automáticas al abrir la app; solo se comunica con
+ * Agenda Óscar (Cloud Run) cuando el usuario pulsa "Sincronizar con Agenda Óscar"
+ * y guarda los 42 días (incluyendo casa: Borbotó / Moncada) en localStorage.
  */
 
-export const AGENDA_BASE_URL = 'https://agenda-oscar.onrender.com';
+export const AGENDA_BASE_URL = 'https://agenda-oscar-892046706215.europe-southwest1.run.app';
 export const AGENDA_CONNECT_URL = `${AGENDA_BASE_URL}/gasolina`;
 const REFUEL_TASK_KEY = 'repostar-peugeot-308';
 
@@ -32,7 +32,7 @@ async function fetchAgendaJson(path, token, options = {}, timeoutMs = 45000) {
     return await res.json();
   } catch (err) {
     if (err.name === 'AbortError') {
-      throw new Error('Agenda Óscar tardó demasiado en despertar (plan gratuito Render). Inténtalo de nuevo en unos segundos.');
+      throw new Error('Agenda Óscar tardó demasiado en responder. Inténtalo de nuevo en unos segundos.');
     }
     throw err;
   } finally {
@@ -42,7 +42,7 @@ async function fetchAgendaJson(path, token, options = {}, timeoutMs = 45000) {
 
 /**
  * Descarga los próximos 42 días planificados de Agenda Óscar y devuelve un mapa
- * indexado por fecha ISO { "YYYY-MM-DD": { trabaja, teletrabajo, festivo_nombre, erte } }.
+ * indexado por fecha ISO { "YYYY-MM-DD": { casa, trabaja, teletrabajo, festivo_nombre, erte } }.
  *
  * @param {string} token
  * @param {string} fromIso
@@ -57,6 +57,7 @@ export async function fetchAgendaWorkdays(token, fromIso, days = 42) {
   const map = {};
   for (const d of data.dias || []) {
     map[d.fecha] = {
+      casa: d.casa || '',
       trabaja: Boolean(d.trabaja),
       teletrabajo: Boolean(d.teletrabajo),
       festivo_nombre: d.festivo_nombre || '',
@@ -84,6 +85,7 @@ export async function upsertRefuelTaskInAgenda(token, tankState, carName = 'Peug
     tankState.skippedWeekdays && tankState.skippedWeekdays.length > 0
       ? ` Saltando: ${tankState.skippedWeekdays.map((s) => `${s.iso} (${s.reason})`).join(', ')}.`
       : '';
+  const homeText = tankState.currentHome ? ` en ${tankState.currentHome}` : '';
 
   const body = {
     titulo: `Coche: Repostar ${carName}`,
@@ -93,8 +95,8 @@ export async function upsertRefuelTaskInAgenda(token, tankState, carName = 'Peug
     clase: 'coche',
     hecho: false,
     nota: `Estimación automática RutaGasolina (~${tankState.litersPerWorkday
-      .toFixed(1)
-      .replace('.', ',')} L/día laboral, margen ~15% antes de reserva).${skippedText} Abrir optimizador: https://osguimar09.github.io/ruta-gasolina/`,
+      .toFixed(2)
+      .replace('.', ',')} L/día laboral${homeText}, margen ~15% antes de reserva).${skippedText} Abrir optimizador: https://osguimar09.github.io/ruta-gasolina/`,
   };
 
   return await fetchAgendaJson(`/api/v1/tareas/${REFUEL_TASK_KEY}`, token, {
